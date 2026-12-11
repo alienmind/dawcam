@@ -1,0 +1,531 @@
+#include "Recorder.h"
+#include "Muxer.h"
+#include "TakeFiles.h"
+
+namespace
+{
+    constexpr int pollMs = 10;
+
+    // A take whose audio thread stopped running (the host stopped calling processBlock) is
+    // closed after this long, with the audio it got.
+    constexpr double audioStallSeconds = 2.0;
+
+    // The camera thread normally finalizes an MP4 in well under a second.
+    constexpr double videoFinishTimeoutSeconds = 15.0;
+
+    // On unload, a mux in progress gets this long to finish before it is stopped.
+    constexpr int muxShutdownWaitMs = 20000;
+
+    double secondsSince(juce::int64 ticks)
+    {
+        return juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - ticks);
+    }
+
+    juce::String formatMs(double seconds)
+    {
+        return juce::String(seconds * 1000.0, 1) + " ms";
+    }
+}
+
+Recorder::Recorder(AudioCapture& a, VideoCapture* v)
+    : juce::Thread("LiveCam control"), audio(a), video(v)
+{
+    folder = TakeFiles::defaultFolder();
+    status.message = "Ready";
+    startThread();
+}
+
+Recorder::~Recorder()
+{
+    shutdown();
+}
+
+void Recorder::shutdown()
+{
+    if (isThreadRunning())
+        stopThread(4000);
+
+    if (active != nullptr)
+        stopTake();
+
+    const auto started = juce::Time::getHighResolutionTicks();
+    while (! finishing.empty() && secondsSince(started) < 8.0)
+    {
+        serviceFinishing();
+        juce::Thread::sleep(pollMs);
+    }
+
+    // Let a mux finish if it can; a stopped one keeps <base>_video.mp4 and the WAV.
+    const auto muxStarted = juce::Time::getHighResolutionTicks();
+    while (muxPool.getNumJobs() > 0 && secondsSince(muxStarted) * 1000.0 < muxShutdownWaitMs)
+        juce::Thread::sleep(pollMs);
+    muxPool.removeAllJobs(true, 5000);
+}
+
+juce::File Recorder::resolveFolder() const
+{
+    if (followLiveSet.load() && hostIsLive.load())
+    {
+        const auto set = TakeFiles::liveSetFolder();
+        if (set != juce::File())
+            return set.getChildFile(TakeFiles::takesSubfolder);
+    }
+    return getFolder();
+}
+
+juce::File Recorder::getLastTakeFolder() const
+{
+    const juce::ScopedLock sl(stateLock);
+    return lastTakeFolder;
+}
+
+//==============================================================================
+class Recorder::MuxJob : public juce::ThreadPoolJob
+{
+public:
+    MuxJob(Recorder& r, juce::File videoOnlyIn, juce::File wavIn, double offset, juce::File base)
+        : juce::ThreadPoolJob("LiveCam mux " + base.getFileName()), owner(r),
+          videoOnly(std::move(videoOnlyIn)), wav(std::move(wavIn)), offsetSeconds(offset), baseFile(std::move(base))
+    {
+    }
+
+    JobStatus runJob() override
+    {
+        const auto finalMp4 = baseFile.withFileExtension("mp4");
+        const auto result = Muxer::mux(videoOnly, wav, offsetSeconds, finalMp4, [this] { return shouldExit(); });
+
+        juce::String note;
+        if (result.ok)
+        {
+            videoOnly.deleteFile();
+            note = "MP4 audio: " + result.description + ", from the WAV, aligned with the offset above.";
+            owner.setMessageUnlessRecording("Saved " + baseFile.getFileName(), false);
+        }
+        else
+        {
+            note = "MP4 audio: not added (" + result.error + "). The video alone is "
+                 + videoOnly.getFileName() + "; place the WAV with the offset above.";
+            owner.setMessageUnlessRecording("Saved " + baseFile.getFileName() + " - MP4 without audio: " + result.error, true);
+        }
+
+        baseFile.withFileExtension("txt").appendText(note + "\r\n");
+        return jobHasFinished;
+    }
+
+private:
+    Recorder& owner;
+    juce::File videoOnly, wav;
+    double offsetSeconds;
+    juce::File baseFile;
+};
+
+void Recorder::setMessageUnlessRecording(const juce::String& message, bool isError)
+{
+    const juce::ScopedLock sl(stateLock);
+    if (status.recording)
+        return;
+    status.message = message;
+    status.isError = isError;
+}
+
+void Recorder::setFolder(const juce::File& f)
+{
+    {
+        const juce::ScopedLock sl(stateLock);
+        folder = f;
+    }
+    folderChanged.store(true);
+}
+
+juce::File Recorder::getFolder() const
+{
+    const juce::ScopedLock sl(stateLock);
+    return folder;
+}
+
+Recorder::Status Recorder::getStatus() const
+{
+    const juce::ScopedLock sl(stateLock);
+    auto s = status;
+    s.hostReportedRecording = hostEverRecorded.load();
+    s.hasPlayHead = (transport.load() & transportValid) != 0;
+    return s;
+}
+
+void Recorder::setMessage(const juce::String& message, bool isError)
+{
+    const juce::ScopedLock sl(stateLock);
+    status.message = message;
+    status.isError = isError;
+}
+
+void Recorder::setTransport(bool hasPlayHead, bool playing, bool recording) noexcept
+{
+    juce::uint32 bits = 0;
+    if (hasPlayHead)
+    {
+        bits |= transportValid;
+        if (playing)   bits |= transportPlaying;
+        if (recording) bits |= transportRecording;
+    }
+    transport.store(bits);
+
+    if (recording && ! hostEverRecorded.load())
+        hostEverRecorded.store(true);
+}
+
+//==============================================================================
+bool Recorder::wantRecording(bool& automatic) const
+{
+    automatic = false;
+
+    // Never record in the background: the plugin window must be open.
+    if (! editorOpen.load())
+        return false;
+
+    if (manual.load())
+        return true;
+
+    if (! autoRec.load())
+        return false;
+
+    const auto bits = transport.load();
+    if ((bits & transportValid) == 0)
+        return false;
+
+    const bool playing = (bits & transportPlaying) != 0;
+    const bool recording = (bits & transportRecording) != 0;
+
+    // Follow::record needs both: some hosts keep the record flag set while stopped.
+    const bool want = (Follow) follow.load() == Follow::record ? (playing && recording) : playing;
+    automatic = want;
+    return want;
+}
+
+void Recorder::run()
+{
+    while (! threadShouldExit())
+    {
+        if (folderChanged.exchange(false))
+            startFailure.clear();
+
+        bool automatic = false;
+        const bool want = wantRecording(automatic);
+
+        // A new sample rate or channel count needs a new WAV. The next pass starts it.
+        if (active != nullptr && audio.getFormatEpoch() != activeFormatEpoch)
+            stopTake();
+
+        if (! want)
+            startFailure.clear();
+
+        if (want && active == nullptr && startFailure.isEmpty())
+            startTake(automatic);
+        else if (! want && active != nullptr)
+            stopTake();
+
+        serviceFinishing();
+        wait(pollMs);
+    }
+}
+
+void Recorder::startTake(bool automatic)
+{
+    const auto outFolder = resolveFolder();
+    {
+        const juce::ScopedLock sl(stateLock);
+        lastTakeFolder = outFolder;
+    }
+
+    if (! outFolder.isDirectory())
+    {
+        const auto result = outFolder.createDirectory();
+        if (result.failed())
+        {
+            startFailure = "Cannot create " + outFolder.getFullPathName() + ": " + result.getErrorMessage();
+            setMessage(startFailure, true);
+            return;
+        }
+    }
+
+    auto take = std::make_unique<Take>();
+    take->id = nextTakeId++;
+    take->automatic = automatic;
+    take->base = TakeFiles::uniqueBase(outFolder, TakeFiles::baseNameFor(juce::Time::getCurrentTime()), lastBase);
+    take->startTicks = juce::Time::getHighResolutionTicks();
+    lastBase = take->base;
+
+    activeFormatEpoch = audio.getFormatEpoch();
+    const auto rate = audio.getSampleRate();
+    const auto channels = audio.getNumChannels();
+
+    if (rate > 0.0 && channels > 0)
+    {
+        auto wavFile = take->base.withFileExtension("wav");
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream>(wavFile);
+
+        if (static_cast<juce::FileOutputStream*>(stream.get())->openedOk())
+        {
+            juce::WavAudioFormat wav;
+            // 32 bits in a WAV writer means IEEE float.
+            std::unique_ptr<juce::AudioFormatWriter> writer(
+                wav.createWriterFor(stream.get(), rate, (unsigned int) channels, 32, {}, 0));
+
+            if (writer != nullptr)
+            {
+                stream.release();  // the writer owns it now
+
+                auto at = std::make_shared<AudioTake>();
+                at->id = take->id;
+                at->file = wavFile;
+                at->sampleRate = rate;
+                at->numChannels = channels;
+                at->writer = std::move(writer);
+                take->audio = at;
+
+                audio.registerTake(at);
+                audio.requestTake(take->id);
+            }
+            else
+            {
+                take->audioError = "WAV writer refused " + juce::String(rate) + " Hz";
+            }
+        }
+        else
+        {
+            take->audioError = "cannot write " + wavFile.getFullPathName();
+        }
+    }
+    else
+    {
+        take->audioError = "audio is not running";
+    }
+
+    if (video != nullptr)
+    {
+        take->video = std::make_shared<VideoTake>();
+        take->video->file = TakeFiles::videoOnlyFile(take->base);
+        video->startRecording(take->video);
+    }
+
+    if (take->audio == nullptr && take->video == nullptr)
+    {
+        startFailure = "Cannot record: " + take->audioError;
+        setMessage(startFailure, true);
+        return;
+    }
+
+    {
+        const juce::ScopedLock sl(stateLock);
+        status.recording = true;
+        status.automatic = automatic;
+        status.message = "REC";
+        status.isError = false;
+    }
+
+    active = std::move(take);
+}
+
+void Recorder::stopTake()
+{
+    if (active == nullptr)
+        return;
+
+    active->stopSeq = audio.requestTake(0);
+    active->stopTicks = juce::Time::getHighResolutionTicks();
+
+    if (active->video != nullptr && video != nullptr)
+        video->stopRecording(active->video);
+
+    {
+        const juce::ScopedLock sl(stateLock);
+        status.recording = false;
+        status.automatic = false;
+        status.message = "Saving...";
+        status.isError = false;
+    }
+
+    finishing.push_back(std::move(active));
+}
+
+void Recorder::serviceFinishing()
+{
+    for (auto it = finishing.begin(); it != finishing.end();)
+    {
+        if (finishIfDone(**it))
+            it = finishing.erase(it);
+        else
+            ++it;
+    }
+}
+
+bool Recorder::finishIfDone(Take& take)
+{
+    const auto sinceStop = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - take.stopTicks);
+
+    if (take.audio != nullptr && ! take.audio->closed.load())
+    {
+        const bool seen = audio.hasAudioThreadSeen(take.stopSeq);
+
+        // Started and seen: the switch event is in the FIFO and the writer closes it soon.
+        if ((! take.audio->started.load() && seen) || (! seen && sinceStop > audioStallSeconds))
+            audio.forceClose(take.id);
+
+        return false;
+    }
+
+    bool videoTimedOut = false;
+    if (take.video != nullptr && ! take.video->closed.load())
+    {
+        if (sinceStop < videoFinishTimeoutSeconds)
+            return false;
+        videoTimedOut = true;
+    }
+
+    const auto audioSeconds = (take.audio != nullptr && take.audio->sampleRate > 0.0)
+                                ? (double) take.audio->samplesWritten / take.audio->sampleRate : 0.0;
+    const auto videoFrames = (take.video != nullptr && ! videoTimedOut) ? take.video->framesWritten : 0;
+    const auto videoSeconds = videoFrames > 0 ? take.video->durationSeconds : 0.0;
+
+    auto length = juce::jmax(audioSeconds, videoSeconds);
+    if (length <= 0.0)
+        length = juce::Time::highResolutionTicksToSeconds(take.stopTicks - take.startTicks);
+
+    if (length < minClipSeconds)
+    {
+        if (take.audio != nullptr) take.audio->file.deleteFile();
+        if (take.video != nullptr && ! videoTimedOut) take.video->file.deleteFile();
+        setMessage("Dropped a " + juce::String(juce::roundToInt(length * 1000.0)) + " ms clip", false);
+        return true;
+    }
+
+    if (take.audio != nullptr && take.audio->samplesWritten == 0)
+        take.audio->file.deleteFile();
+
+    juce::StringArray problems;
+    if (take.audio == nullptr)
+        problems.add("no audio: " + take.audioError);
+    else if (take.audio->samplesWritten == 0)
+        problems.add("no audio: " + take.audio->closeReason);
+    else if (take.audio->writeFailed)
+        problems.add("WAV write failed");
+
+    if (take.video == nullptr)
+        problems.add("no video");
+    else if (videoTimedOut)
+        problems.add("video did not finish");
+    else if (videoFrames == 0 || take.video->error.isNotEmpty())
+        problems.add("video: " + (take.video->error.isNotEmpty() ? take.video->error : juce::String("no frames")));
+
+    // The final MP4: the camera's video plus the WAV as AAC, built on the mux thread. Without
+    // usable audio the video-only file simply becomes the MP4.
+    const bool hasVideo = take.video != nullptr && ! videoTimedOut && videoFrames > 0;
+    const bool hasAudio = take.audio != nullptr && take.audio->samplesWritten > 0;
+    const auto finalMp4 = take.base.withFileExtension("mp4");
+    bool muxQueued = false;
+    double muxOffset = 0.0;
+    juce::String mp4Note;
+
+    if (hasVideo)
+    {
+        if (hasAudio && Muxer::isSupportedSampleRate(take.audio->sampleRate) && take.audio->numChannels <= 2)
+        {
+            muxOffset = juce::Time::highResolutionTicksToSeconds(take.video->firstFrameTicks - take.audio->firstBlockTicks);
+            muxQueued = true;
+        }
+        else
+        {
+            take.video->file.moveFileTo(finalMp4);
+            mp4Note = ! hasAudio ? "MP4 audio: none (no audio was recorded)."
+                                 : "MP4 audio: not added (AAC needs 44100 or 48000 Hz, mono or stereo). Use the WAV.";
+        }
+    }
+
+    // The sidecar first: the mux job appends its result to it.
+    writeSidecar(take, audioSeconds, mp4Note);
+    if (muxQueued)
+        muxPool.addJob(new MuxJob(*this, take.video->file, take.audio->file, muxOffset, take.base), true);
+
+    {
+        const juce::ScopedLock sl(stateLock);
+        status.lastBase = take.base.getFileName();
+    }
+
+    if (! problems.isEmpty())
+        setMessage("Saved " + take.base.getFileName() + " - " + problems.joinIntoString(", "), true);
+    else if (muxQueued)
+        setMessage("Adding audio to " + finalMp4.getFileName() + "...", false);
+    else
+        setMessage("Saved " + take.base.getFileName(), false);
+
+    return true;
+}
+
+void Recorder::writeSidecar(const Take& take, double audioSeconds, const juce::String& mp4Note)
+{
+    juce::StringArray lines;
+    lines.add("LiveCam " LIVECAM_VERSION " take " + take.base.getFileName());
+    lines.add("Started by: " + juce::String(take.automatic ? "host transport (AutoRec)" : "Rec button"));
+    lines.add("");
+
+    const auto* a = take.audio.get();
+    const bool hasAudio = a != nullptr && a->samplesWritten > 0;
+    if (hasAudio)
+    {
+        lines.add("Audio: " + a->file.getFileName() + ", " + juce::String(a->sampleRate, 0) + " Hz, "
+                  + juce::String(a->numChannels) + " ch, 32-bit float, "
+                  + juce::String(a->samplesWritten) + " samples (" + juce::String(audioSeconds, 3) + " s)");
+        if (a->firstHostSample >= 0)
+            lines.add("  Host timeline position of the first sample: " + juce::String(a->firstHostSample) + " samples");
+        if (a->samplesFilledWithSilence > 0)
+            lines.add("  Silence inserted for dropped blocks: " + juce::String(a->samplesFilledWithSilence) + " samples");
+        if (a->writeFailed)
+            lines.add("  Some audio could not be written to disk");
+    }
+    else
+    {
+        lines.add("Audio: none (" + (a != nullptr ? a->closeReason : take.audioError) + ")");
+    }
+
+    const auto* v = take.video.get();
+    const bool hasVideo = v != nullptr && v->closed.load() && v->framesWritten > 0;
+    if (hasVideo)
+    {
+        lines.add("Video: " + take.base.withFileExtension("mp4").getFileName() + ", " + juce::String(v->width) + "x" + juce::String(v->height)
+                  + ", " + juce::String(v->fps, 2) + " fps, H.264 " + juce::String(v->bitrate / 1.0e6, 1) + " Mbit/s, "
+                  + juce::String(v->framesWritten) + " frames (" + juce::String(v->durationSeconds, 3) + " s)");
+        lines.add("  First frame clock: " + v->clockSource);
+        if (v->error.isNotEmpty())
+            lines.add("  Problem: " + v->error);
+    }
+    else
+    {
+        lines.add("Video: none (" + (v == nullptr ? juce::String("no camera") : v->error.isNotEmpty() ? v->error : juce::String("not finished")) + ")");
+    }
+
+    if (hasAudio && hasVideo)
+    {
+        const auto offset = juce::Time::highResolutionTicksToSeconds(v->firstFrameTicks - a->firstBlockTicks);
+        lines.add("");
+        lines.add("Offset: video_start_minus_audio_start_ms = " + juce::String(offset * 1000.0, 1));
+        if (offset >= 0.0)
+            lines.add("To align: place the video " + formatMs(offset) + " later than the WAV on the timeline.");
+        else
+            lines.add("To align: place the video " + formatMs(-offset) + " earlier than the WAV on the timeline.");
+        lines.add("Audio time is when the host handed the first block to the plugin. It does not include");
+        lines.add("the audio output latency. Video time is the clock named above. Treat it as accurate to");
+        lines.add("about one audio buffer plus one video frame.");
+    }
+
+    if (mp4Note.isNotEmpty())
+    {
+        lines.add("");
+        lines.add(mp4Note);
+    }
+    else if (hasVideo && hasAudio)
+    {
+        lines.add("");
+    }
+
+    take.base.withFileExtension("txt").replaceWithText(lines.joinIntoString("\r\n") + "\r\n");
+}
