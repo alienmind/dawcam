@@ -1,10 +1,12 @@
 # Builds the Windows VST3 and the experimental AAX and attaches them to a GitHub release.
-# Runs on a pushed tag v*, or by hand (then it only uploads the zips as workflow artifacts).
+# Runs on a pushed tag v*. A push to main or installer, or a run by hand, only uploads the
+# zips and the installer as workflow artifacts.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+    branches: ["main", "installer"]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +27,9 @@ jobs:
       - name: Build AAX (experimental, unsigned)
         run: cmake --build build --config Release --target DawCam_AAX
 
+      - name: Build Standalone
+        run: cmake --build build --config Release --target DawCam_Standalone
+
       - name: Build tests
         run: cmake --build build --config Release --target DawCamTests
 
@@ -41,12 +46,28 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path build/DawCam_artefacts/Release/VST3/DawCam.vst3 -DestinationPath "dist/DawCam-$version-windows-vst3.zip"
           Compress-Archive -Path build/DawCam_artefacts/Release/AAX/DawCam.aaxplugin -DestinationPath "dist/DawCam-$version-windows-aax-experimental.zip"
+          Compress-Archive -Path build/DawCam_artefacts/Release/Standalone/DawCam.exe -DestinationPath "dist/DawCam-$version-windows-standalone.zip"
+          Get-ChildItem dist
+
+      # Inno Setup 6 is preinstalled on windows-latest (Windows Server 2025 image readme lists
+      # InnoSetup 6.7.1). The step may fail without blocking the zips: the installer is new.
+      - name: Installer
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc -ErrorAction Stop).Source }
+          & $iscc "/DAppVersion=$version" "/DOutDir=$PWD\dist" installer\windows\DawCam.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist
 
       - uses: actions/upload-artifact@v4
         with:
           name: dawcam-windows
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.exe
 
       - name: Create release
         if: github.ref_type == 'tag'
@@ -57,10 +78,12 @@ jobs:
           $notes = @"
           DAWCam $env:GITHUB_REF_NAME for Windows (x64).
 
+          - **Installer**: run ``DawCam-$($env:GITHUB_REF_NAME)-windows-setup.exe``. It is not code signed, so SmartScreen warns first (More info, Run anyway).
           - **VST3**: unzip and copy ``DawCam.vst3`` into ``C:\Program Files\Common Files\VST3``.
+          - **Standalone**: unzip and run ``DawCam.exe``. No play head, so AutoRec never fires: use Rec.
           - **AAX (experimental)**: never tested in Pro Tools and not PACE-signed, so it loads only in Pro Tools Developer.
 
           The plugin records the webcam and the audio through it into one MP4. See the README.
           "@
-          $zips = (Get-ChildItem dist/*.zip).FullName
+          $zips = (Get-ChildItem dist/*.zip, dist/*.exe).FullName
           gh release create $env:GITHUB_REF_NAME @zips --title "DAWCam $env:GITHUB_REF_NAME" --notes $notes

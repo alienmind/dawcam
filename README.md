@@ -20,6 +20,8 @@ records video only.
 
 Get the latest build from the [Releases](https://github.com/alienmind/dawcam/releases) page
 and unzip `DawCam.vst3` into `C:\Program Files\Common Files\VST3`.
+A setup `.exe` that does this, and can install the Standalone, is new and untested: see
+[installer/README.md](installer/README.md).
 
 The AAX zip is experimental: it has never run in Pro Tools and is not PACE-signed, so only
 Pro Tools Developer can load it.

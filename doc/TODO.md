@@ -13,3 +13,7 @@
   take. Release Pro Tools needs PACE signing (an iLok/PACE developer account and wraptool).
 - Hot-plug: the device list refreshes only when the editor opens or the camera menu is used.
 - Check whether the MP4 frame padding seen in FACTS is the encoder or the reader.
+- Installers (installer/): compile DawCam.iss (first compile will be in CI), run it on a clean
+  Windows, build and run the pkg on the `mac` branch, run install.sh on a Linux host once a
+  Linux build exists.
+- Sign the Windows installer (SmartScreen) and sign and notarize the macOS pkg (Gatekeeper).
