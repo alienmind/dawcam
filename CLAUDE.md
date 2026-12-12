@@ -16,7 +16,9 @@ file is only the house rules, the things not derivable from the code.
 3. **One thread per side of each FIFO.** The audio thread pushes samples and events, the writer
    thread pops them. `prepare()` may reset both sides only because the host does not call
    `processBlock` during `prepareToPlay`.
-4. **All Media Foundation calls stay on the camera thread.** Other threads post requests.
+4. **All Media Foundation camera calls stay on the camera thread.** Other threads post requests.
+   **Editing runs in DawCam Editor, its own process.** Decoding or re-encoding video must
+   never move into the plugin; the plugin only starts the editor with a file.
    **Never affect the host's audio.** `processBlock` copies into the FIFO and returns; when the
    FIFO is full the block is dropped and replaced by silence in the file, never waited on.
    Do not change thread priorities: it could disturb Live. The audio FIFO holds 30 s so a

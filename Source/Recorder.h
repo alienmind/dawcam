@@ -74,6 +74,14 @@ public:
     void setRecordInBackground(bool on) noexcept { recordInBackground.store(on); }
     bool getRecordInBackground() const noexcept  { return recordInBackground.load(); }
 
+    /** Settings: open each finished take in DawCam Editor. Off by default: with AutoRec a window
+        would come up over the DAW after every song. */
+    void setOpenTakesInEditor(bool on) noexcept { openTakesInEditor.store(on); }
+    bool getOpenTakesInEditor() const noexcept  { return openTakesInEditor.load(); }
+
+    /** The last take's MP4 once its audio is in (the mux is done), else an invalid File. Reads the disk. */
+    juce::File getLastFinishedMp4() const;
+
     /** True when takes would go to a folder someone chose: one picked by hand, or the folder
         of the open Live set when following it. False for the built-in default folder.
         Reads Live's log: message or control thread only. */
@@ -81,6 +89,9 @@ public:
 
     /** Shown on the status pill when AutoRec did not record with the window closed. */
     void reportBackgroundRefused();
+
+    /** An error for the status pill from the editor (message thread). */
+    void reportError(const juce::String& message);
 
     void setMp4AudioCodec(Muxer::AudioCodec c) noexcept { mp4AudioCodec.store((int) c); }
     Muxer::AudioCodec getMp4AudioCodec() const noexcept { return (Muxer::AudioCodec) mp4AudioCodec.load(); }
@@ -148,7 +159,7 @@ private:
     VideoCapture* video;
 
     std::atomic<bool> manual { false }, autoRec { true }, editorOpen { false };
-    std::atomic<bool> recordInBackground { false }, backgroundActive { false };
+    std::atomic<bool> recordInBackground { false }, backgroundActive { false }, openTakesInEditor { false };
     std::atomic<bool> followLiveSet { true }, hostIsLive { false };
     std::atomic<bool> saveMp4 { true }, keepLosslessAudio { false };
     std::atomic<int> mp4AudioCodec { (int) Muxer::AudioCodec::aac };

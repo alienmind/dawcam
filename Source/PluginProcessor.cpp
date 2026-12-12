@@ -11,6 +11,7 @@ namespace
     const juce::Identifier mp4AudioProperty { "mp4Audio" };          // 0 AAC, 1 ALAC
     const juce::Identifier videoQualityProperty { "videoQuality" };  // 0 standard, 1 high, 2 max
     const juce::Identifier recordInBackgroundProperty { "recordInBackground" };
+    const juce::Identifier openTakesInEditorProperty { "openTakesInEditor" };
 
     // Background AutoRec: how often the message thread looks at the transport, and how long
     // the camera stays open after a take, so a quick stop and play does not reopen it.
@@ -246,6 +247,7 @@ void DawCamAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     state.setProperty(mp4AudioProperty, (int) recorder.getMp4AudioCodec(), nullptr);
     state.setProperty(videoQualityProperty, (int) videoQuality, nullptr);
     state.setProperty(recordInBackgroundProperty, recorder.getRecordInBackground(), nullptr);
+    state.setProperty(openTakesInEditorProperty, recorder.getOpenTakesInEditor(), nullptr);
 
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
@@ -276,6 +278,7 @@ void DawCamAudioProcessor::setStateInformation(const void* data, int sizeInBytes
                                                                                  : Muxer::AudioCodec::aac);
     setVideoQuality((VideoCapture::Quality) juce::jlimit(0, 2, (int) state.getProperty(videoQualityProperty, 1)));
     recorder.setRecordInBackground((bool) state.getProperty(recordInBackgroundProperty, false));
+    recorder.setOpenTakesInEditor((bool) state.getProperty(openTakesInEditorProperty, false));
 
     // A set saved while recording must not start recording the moment it loads.
     if (auto* rec = parameters.getParameter(recId))

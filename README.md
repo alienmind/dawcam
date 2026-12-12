@@ -7,8 +7,11 @@ the end of the master bus. The audio goes through unchanged, with zero added lat
 take is saved as one MP4:
 
 ```
-dawcam_YYYYMMDD_HHMMSS.mp4   video (H.264, up to 3840x2160) with the audio (AAC or lossless ALAC)
+<set>_YYYYMMDD_HHMMSS.mp4   video (H.264, up to 3840x2160) with the audio (AAC or lossless ALAC)
 ```
+
+`<set>` is the name of the set or project the DAW has open, read from its window title (in
+Live, for example, `Piano_20261212_214500.mp4`). When there is none it is `dawcam`.
 
 VST3 on Windows. AAX is experimental. Tested in Ableton Live 12 with a USB webcam and a
 built-in laptop camera. macOS builds (VST3, AU, Standalone) exist but record audio only, no
@@ -49,6 +52,8 @@ Pro Tools Developer can load it.
     a `.log` with formats, lengths and the measured A/V offset.
   - `Video quality`: Standard, High (default) or Max.
   - `MP4 audio`: AAC 192 kbit/s (default, plays everywhere) or lossless ALAC 24-bit.
+  - `Open each take in DawCam Editor`: off by default.
+- **Edit**: the frame icon next to the folder opens the last take in DAWCam Editor.
 - **About**: the `?` icon.
 
 Camera, folder and settings are saved with the project. Rec, AutoRec and the follow mode can
@@ -56,6 +61,24 @@ be automated.
 
 A red ring shows while recording. The status pill says Ready, REC, Saved, or the error. Takes
 shorter than 1 second are deleted.
+
+## DAWCam Editor
+
+A small app that comes with the plugin (Windows), for finishing a jam without an editing
+program. It opens from the plugin's edit button, from the Start menu, or by dropping an MP4 on
+it, and never changes the take: it writes `<take>_edit.mp4` next to it.
+
+- **Title** at the start and/or the end. It starts as the set name from the file name; type
+  over it and drag it where you want it on the picture.
+- **Picture**: a PNG (transparency kept) or JPG, placed and sized the same way. It shows with
+  the title.
+- **Fades** from and to black, picture and sound together.
+- **Sound**: keep the take's (its WAV when kept, else the MP4's), or use another file, such as
+  the set rendered again from the DAW. `Find it` lines it up with the take by matching the
+  sound; the start can also be set by hand.
+- **Render** re-encodes the picture (H.264) and writes the sound as AAC or lossless ALAC.
+
+The preview has no sound yet.
 
 ## Known limitations
 

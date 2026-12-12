@@ -28,5 +28,10 @@
   decode). Measure CPU and `EngineMailbox::droppedFrames` at 1080p and 4K. Maybe a resolution
   choice in Settings (Auto/1080p/4K). Scale the preview on the GPU instead of reading back 10
   frames a second.
+- DawCam Editor: test with real takes (1080p and 4K, the render time, a swap with a DAW render,
+  the edit button from Live, "Open each take"). Sound in the preview. Remember the last title
+  position and picture between takes. macOS version (AVFoundation).
+- Take names from the window title: check REAPER, Cubase, Bitwig and FL Studio titles (only
+  Live's was seen) and a Save As in Live.
 - Promo video (`doc/VIDEO.md`): the ad is published, and the 9:16 cut is rendered for Instagram
   and Shorts. Left: the 6 s bumper.

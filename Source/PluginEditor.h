@@ -66,6 +66,7 @@ private:
     juce::ToggleButton saveMp4 { "Save the MP4 (video + audio)" };
     juce::ToggleButton keepLossless { "Keep the lossless audio (WAV + log)" };
     juce::ToggleButton recordInBackground { "AutoRec with the window closed" };
+    juce::ToggleButton openInEditor { "Open each take in DawCam Editor" };
     juce::Label qualityLabel { {}, "Video quality" }, audioLabel { {}, "MP4 audio" };
     juce::ComboBox quality, mp4Audio;
     IconButton closeButton;
@@ -90,6 +91,7 @@ private:
     void launchFolderChooser();
     void showCameraMenu();
     void nextCamera();
+    void openEditor(const juce::File& take);
     juce::String statusText(const Recorder::Status&) const;
 
     DawCamAudioProcessor& processor;
@@ -102,7 +104,8 @@ private:
     juce::Rectangle<int> titleArea, statusArea;
 
     juce::Label cameraLabel;
-    IconButton switchButton, folderButton, settingsButton, aboutButton;
+    IconButton switchButton, folderButton, editButton, settingsButton, aboutButton;
+    juce::File lastOpenedInEditor;   // so Settings > Open each take opens each one once
     juce::ToggleButton autoRecToggle { "AutoRec" };
     juce::ComboBox followBox;
     RecButton recButton;

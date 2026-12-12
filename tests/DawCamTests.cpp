@@ -15,6 +15,10 @@
 #include "Recorder.h"
 #include "TakeFiles.h"
 #include "VideoCapture.h"
+#include "Edit/AudioAlign.h"
+#include "Edit/EditModel.h"
+#include "Edit/EditRender.h"
+#include "Edit/MediaIO.h"
 
 #include <thread>
 
@@ -607,6 +611,242 @@ namespace
         const juce::String tmpl = log + "x: info: Loading document \"C:\\Music\\Ableton\\Resources\\Builtin\\Templates\\DefaultLiveSet.als\"\n";
         check(TakeFiles::liveSetFolderFromLog(tmpl) == juce::File(), "a new set from the template has no folder");
         check(TakeFiles::liveSetFolderFromLog("nothing here") == juce::File(), "no load line, no folder");
+        check(TakeFiles::liveSetFromLog(log).getFileNameWithoutExtension() == "Song B - 02", "set name from the log");
+        check(TakeFiles::liveSetFromLog(tmpl) == juce::File(), "a template has no set name");
+    }
+
+    void testTakeNames()
+    {
+        std::cout << "Take names from the set name" << std::endl;
+        auto name = [](const juce::String& title) { return TakeFiles::setNameFromWindowTitle(title); };
+
+        // Seen in Live 12.4 on 2026-12-12; the other hosts' formats are not verified.
+        check(name("Piano* - Ableton Live 12 Suite") == "Piano", "Live, unsaved: " + name("Piano* - Ableton Live 12 Suite"));
+        check(name("2026 AlienMind - Salt Caves - Light - 06 - Ableton Live 12 Suite") == "2026 AlienMind - Salt Caves - Light - 06",
+              "Live, a name with dashes kept whole");
+        check(name("Untitled* - Ableton Live 12 Suite").isEmpty(), "Live, untitled: no name");
+        check(name("Jam [C:\\Music\\Jam\\Jam.rpp] - REAPER v7.22") == "Jam", "REAPER, path dropped: " + name("Jam [C:\\Music\\Jam\\Jam.rpp] - REAPER v7.22"));
+        check(name("Cubase Pro Project - Night Set") == "Night Set", "Cubase, host first");
+        check(name("Some Window").isEmpty(), "an unknown window: no name");
+        check(name("").isEmpty(), "no title: no name");
+
+        const juce::Time t(2026, 11, 12, 21, 45, 0);   // month is 0-based: 12 December
+        check(TakeFiles::baseNameFor(t) == "dawcam_20261212_214500", "no set: " + TakeFiles::baseNameFor(t));
+        check(TakeFiles::baseNameFor(t, "Piano") == "Piano_20261212_214500", "set name first: " + TakeFiles::baseNameFor(t, "Piano"));
+        check(TakeFiles::baseNameFor(t, "A/B: take?") == "AB take_20261212_214500", "illegal characters removed: " + TakeFiles::baseNameFor(t, "A/B: take?"));
+        check(TakeFiles::baseNameFor(t, " ... ") == "dawcam_20261212_214500", "only dots: the default name");
+        check(TakeFiles::baseNameFor(t, juce::String::repeatedString("x", 100)).length() == 60 + 16, "long names cut to 60");
+    }
+#endif
+
+    void testEditModel()
+    {
+        std::cout << "Take editor: titles, fades, log offset" << std::endl;
+        auto title = [](const char* name) { return Edit::titleFromTakeName(juce::File::getCurrentWorkingDirectory().getChildFile(name)); };
+        check(title("Piano_20261212_214500.mp4") == "Piano", "set name from the file name");
+        check(title("Salt Caves - Light_20261212_214500_2.mp4") == "Salt Caves - Light", "second take that second: " + title("Salt Caves - Light_20261212_214500_2.mp4"));
+        check(title("my_set_20261212_214500.mp4") == "my_set", "underscores in the set name kept");
+        check(title("dawcam_20261212_214500.mp4").isEmpty(), "no set name: no title");
+        check(title("holiday.mp4").isEmpty(), "not a take: no title");
+
+        Edit::Settings s;   // 1 s fades, 4 s overlays at both ends
+        const double d = 60.0;
+        check(Edit::fadeLevel(s, 0.0, d) == 0.0f && Edit::fadeLevel(s, 0.5, d) == 0.5f && Edit::fadeLevel(s, 30.0, d) == 1.0f
+              && Edit::fadeLevel(s, 59.75, d) == 0.25f, "fades: 0 at the ends, linear, 1 between");
+        check(Edit::overlayOpacity(s, 0.2, d) == 0.0f, "intro title waits for half the fade in");
+        check(Edit::overlayOpacity(s, 2.5, d) == 1.0f, "intro title shown");
+        check(Edit::overlayOpacity(s, 30.0, d) == 0.0f, "no title in the middle");
+        check(Edit::overlayOpacity(s, 57.0, d) == 1.0f, "outro title shown");
+        s.atOutro = false;
+        check(Edit::overlayOpacity(s, 57.0, d) == 0.0f, "outro off");
+        s.fadeInSeconds = s.fadeOutSeconds = 0.0;
+        check(Edit::fadeLevel(s, 0.0, d) == 1.0f, "no fade: full level at 0");
+
+        double offset = 0.0;
+        check(EditRender::offsetFromLog("x\nOffset: video_start_minus_audio_start_ms = 512.5\ny", offset) && std::abs(offset - 0.5125) < 1e-9,
+              "offset from the take log: " + juce::String(offset, 4));
+        check(EditRender::offsetFromLog("Offset: video_start_minus_audio_start_ms = -20.0", offset) && std::abs(offset + 0.02) < 1e-9, "negative offset");
+        check(! EditRender::offsetFromLog("no offset here", offset), "no offset line");
+    }
+
+    void testAudioAlign()
+    {
+        std::cout << "Take editor: finding the take in another recording" << std::endl;
+        const double sr = 48000.0;
+        juce::Random random(42);
+        // "The set rendered again": 40 s of noise bursts, the take is 20 s of it from 12.345 s.
+        juce::AudioBuffer<float> other(2, (int) (40.0 * sr));
+        for (int i = 0; i < other.getNumSamples(); ++i)
+        {
+            const auto envelope = (float) (0.5 + 0.5 * std::sin(i / sr * 7.0));
+            const auto v = (random.nextFloat() * 2.0f - 1.0f) * envelope;
+            other.setSample(0, i, v);
+            other.setSample(1, i, v * 0.8f);
+        }
+        const auto from = (int) (12.345 * sr);
+        juce::AudioBuffer<float> take(2, (int) (20.0 * sr));
+        for (int ch = 0; ch < 2; ++ch)
+            take.copyFrom(ch, 0, other, ch, from, take.getNumSamples());
+        // The take went through other gear: quieter, a little noise.
+        take.applyGain(0.5f);
+        for (int i = 0; i < take.getNumSamples(); ++i)
+            take.addSample(0, i, (random.nextFloat() - 0.5f) * 0.05f);
+
+        auto m = AudioAlign::find(take, sr, other, rate);
+        check(m.found && std::abs(m.seconds - 12.345) < 0.001 && m.correlation > 0.5,
+              "found at " + juce::String(m.seconds, 4) + " s, correlation " + juce::String(m.correlation, 2));
+
+        // The other recording starts after the take did: a negative offset.
+        juce::AudioBuffer<float> late(2, (int) (30.0 * sr));
+        for (int ch = 0; ch < 2; ++ch)
+            late.copyFrom(ch, 0, other, ch, (int) (2.0 * sr), late.getNumSamples());
+        juce::AudioBuffer<float> early(2, (int) (20.0 * sr));
+        for (int ch = 0; ch < 2; ++ch)
+            early.copyFrom(ch, 0, other, ch, 0, early.getNumSamples());
+        m = AudioAlign::find(early, sr, late, rate);
+        check(m.found && std::abs(m.seconds + 2.0) < 0.001, "other starts 2 s late: " + juce::String(m.seconds, 4) + " s");
+
+        juce::AudioBuffer<float> unrelated(2, (int) (20.0 * sr));
+        for (int i = 0; i < unrelated.getNumSamples(); ++i)
+            unrelated.setSample(0, i, random.nextFloat() * 2.0f - 1.0f);
+        m = AudioAlign::find(unrelated, sr, other, rate);
+        check(m.correlation < 0.3, "unrelated audio has a low correlation: " + juce::String(m.correlation, 2));
+    }
+
+#if JUCE_WINDOWS
+    /** Mean brightness 0..255 of a rectangle of an image. */
+    double meanLevel(const juce::Image& image, juce::Rectangle<int> area)
+    {
+        const juce::Image::BitmapData data(image, juce::Image::BitmapData::readOnly);
+        double sum = 0.0;
+        for (int y = area.getY(); y < area.getBottom(); ++y)
+            for (int x = area.getX(); x < area.getRight(); ++x)
+            {
+                const auto c = data.getPixelColour(x, y);
+                sum += (c.getRed() + c.getGreen() + c.getBlue()) / 3.0;
+            }
+        return sum / (double) area.getWidth() / (double) area.getHeight();
+    }
+
+    /** The frame of `file` closest after `seconds`. */
+    juce::Image frameAt(const juce::File& file, double seconds)
+    {
+        MediaIO::VideoReader reader;
+        if (reader.open(file).isNotEmpty())
+            return {};
+        juce::Image frame;
+        double t = 0.0, length = 0.0;
+        while (reader.read(frame, t, length))
+            if (t + length > seconds)
+                return frame;
+        return {};
+    }
+
+    void testEditRender(const juce::File& folder)
+    {
+        std::cout << "Take editor: writing, reading and rendering a take" << std::endl;
+
+        // A 3 s take, top half white and bottom half black, with a click at 1.0 s.
+        const auto video = folder.getChildFile("Jam_20261212_214500_video.mp4");
+        {
+            MediaIO::VideoWriter writer;
+            auto e = writer.open(video, 320, 240, 30.0);
+            juce::Image frame(juce::Image::ARGB, 320, 240, true, juce::SoftwareImageType());
+            {
+                juce::Graphics g(frame);
+                g.fillAll(juce::Colours::black);
+                g.setColour(juce::Colours::white);
+                g.fillRect(0, 0, 320, 120);
+            }
+            for (int i = 0; i < 90 && e.isEmpty(); ++i)
+                e = writer.write(frame, i / 30.0, 1.0 / 30.0);
+            if (e.isEmpty())
+                e = writer.finish();
+            check(e.isEmpty(), "encoded 90 frames from images: " + (e.isEmpty() ? juce::String("ok") : e));
+        }
+
+        MediaIO::VideoReader reader;
+        auto e = reader.open(video);
+        check(e.isEmpty() && reader.getWidth() == 320 && reader.getHeight() == 240 && std::abs(reader.getDurationSeconds() - 3.0) < 0.1,
+              "read back " + juce::String(reader.getWidth()) + "x" + juce::String(reader.getHeight()) + ", "
+              + juce::String(reader.getDurationSeconds(), 2) + " s " + e);
+        {
+            const auto frame = frameAt(video, 1.0);
+            const auto top = frame.isValid() ? meanLevel(frame, { 0, 10, 320, 100 }) : -1.0;
+            const auto bottom = frame.isValid() ? meanLevel(frame, { 0, 130, 320, 100 }) : -1.0;
+            check(top > 220 && bottom < 35, "picture the right way up, colours kept: top " + juce::String(top, 0) + ", bottom " + juce::String(bottom, 0));
+        }
+
+        const auto wav = folder.getChildFile("Jam_20261212_214500.wav");
+        writeSyntheticWav(wav, 48000.0, 3.5, 1.25);   // the video starts 0.25 s into it: the click is at 1.0 s of video
+        folder.getChildFile("Jam_20261212_214500.log").replaceWithText("Offset: video_start_minus_audio_start_ms = 250.0\n");
+        const auto take = folder.getChildFile("Jam_20261212_214500.mp4");
+        const auto mux = Muxer::mux(video, wav, 0.25, take, Muxer::AudioCodec::alac, nullptr);
+        check(mux.ok, "a take to edit: " + (mux.ok ? mux.description : mux.error));
+
+        auto findClick = [](const juce::File& file)
+        {
+            juce::AudioBuffer<float> audio;
+            double sr = 0.0;
+            if (MediaIO::readAudio(file, audio, sr).isNotEmpty() || sr <= 0.0)
+                return -1.0;
+            int peak = 0;
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+                if (std::abs(audio.getSample(0, i)) > std::abs(audio.getSample(0, peak)))
+                    peak = i;
+            return peak / sr;
+        };
+
+        Edit::Settings s;
+        s.title = Edit::titleFromTakeName(take);
+        s.titleCentre = { 0.5f, 0.75f };   // on the black half, where it shows
+        s.titleHeight = 0.15f;
+        s.overlaySeconds = 1.0;
+        s.fadeInSeconds = 0.5;
+        s.fadeOutSeconds = 0.5;
+        s.losslessAudio = true;            // ALAC has no encoder delay: the click time is exact
+        const auto out = EditRender::defaultOutput(take);
+        check(out.getFileName() == "Jam_20261212_214500_edit.mp4", "output named after the take: " + out.getFileName());
+
+        double lastProgress = 0.0;
+        const auto r = EditRender::render(s, take, out, [&](double p) { lastProgress = p; }, nullptr);
+        check(r.ok && out.existsAsFile() && lastProgress == 1.0, "rendered: " + (r.ok ? r.description : r.error));
+        check(! folder.getChildFile("Jam_20261212_214500_edit_render_video.mp4").exists()
+              && ! folder.getChildFile("Jam_20261212_214500_edit_render_audio.wav").exists(), "no temporary files left");
+
+        const auto first = frameAt(out, 0.0);
+        check(first.isValid() && meanLevel(first, first.getBounds()) < 25, "fades in from black");
+        const auto titled = frameAt(out, 0.9);
+        const auto titleArea = juce::Rectangle<int>(100, 160, 120, 40);
+        check(titled.isValid() && meanLevel(titled, titleArea) > 10,
+              "the title shows on the black half at 0.9 s: " + juce::String(titled.isValid() ? meanLevel(titled, titleArea) : -1.0, 0));
+        const auto middle = frameAt(out, 1.6);
+        check(middle.isValid() && meanLevel(middle, titleArea) < 5 && meanLevel(middle, { 0, 10, 320, 100 }) > 220,
+              "no title and full picture in the middle");
+
+        const auto click = findClick(out);
+        check(std::abs(click - 1.0) < 0.002, "the take's sound is lined up with the picture: click at " + juce::String(click, 4) + " s");
+
+        // The sound swapped for "a better render": the same click 3 s into a longer file, found by matching.
+        const auto better = folder.getChildFile("better render.wav");
+        writeSyntheticWav(better, 44100.0, 10.0, 4.0);
+        juce::AudioBuffer<float> takeAudio, otherAudio;
+        double takeRate = 0.0, otherRate = 0.0;
+        MediaIO::readAudio(take, takeAudio, takeRate);
+        MediaIO::readAudio(better, otherAudio, otherRate);
+        const auto m = AudioAlign::find(takeAudio, takeRate, otherAudio, otherRate);
+        check(m.found && std::abs(m.seconds - 3.0) < 0.002, "found the take in the other file at " + juce::String(m.seconds, 4) + " s");
+
+        s.replacementAudio = better;
+        s.replacementOffsetSeconds = m.seconds;
+        s.losslessAudio = false;            // AAC at 44.1 kHz
+        const auto swapped = EditRender::defaultOutput(take);
+        check(swapped.getFileName() == "Jam_20261212_214500_edit_2.mp4", "a second render does not replace the first");
+        const auto r2 = EditRender::render(s, take, swapped, nullptr, nullptr);
+        check(r2.ok && r2.description.contains("AAC") && r2.description.contains("better render.wav"), "rendered with the other sound: " + (r2.ok ? r2.description : r2.error));
+        const auto click2 = findClick(swapped);
+        // AAC adds its own delay (Muxer writes it as is): within 50 ms is the measured range of that.
+        check(std::abs(click2 - 1.0) < 0.05, "the other sound is lined up: click at " + juce::String(click2, 4) + " s");
     }
 #endif
 
@@ -756,6 +996,31 @@ int main(int argc, char* argv[])
         return r.ok ? 0 : 1;
     }
 
+    // DawCamTests --edit <take.mp4> <out.mp4> [image.png]: renders an edit of a real take the way
+    // DawCam Editor does, with the title from the file name, 1 s fades and the take's own sound.
+    if ((argc == 4 || argc == 5) && juce::String(argv[1]) == "--edit")
+    {
+        const auto takeFile = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]);
+        const auto outFile = juce::File::getCurrentWorkingDirectory().getChildFile(argv[3]);
+        Edit::Settings s;
+        s.title = Edit::titleFromTakeName(takeFile);
+        if (argc == 5)
+            s.image = juce::File::getCurrentWorkingDirectory().getChildFile(argv[4]);
+        const auto started = juce::Time::getMillisecondCounterHiRes();
+        int lastPercent = -1;
+        const auto r = EditRender::render(s, takeFile, outFile, [&](double p)
+        {
+            const auto percent = (int) (p * 100.0);
+            if (percent / 10 != lastPercent / 10)
+                std::cout << percent << "% " << std::flush;
+            lastPercent = percent;
+        }, nullptr);
+        std::cout << std::endl << (r.ok ? "EDIT OK: " + r.description : "EDIT FAILED: " + r.error)
+                  << " in " << juce::String((juce::Time::getMillisecondCounterHiRes() - started) / 1000.0, 1) << " s, title \""
+                  << s.title << "\"" << std::endl;
+        return r.ok ? 0 : 1;
+    }
+
     // DawCamTests --list-cameras: which cameras the plugin may open. Opens none.
     if (argc == 2 && juce::String(argv[1]) == "--list-cameras")
     {
@@ -782,6 +1047,7 @@ int main(int argc, char* argv[])
    #if JUCE_WINDOWS
     // The sample log holds Windows paths, which are not absolute paths elsewhere.
     testLiveSetFolder();
+    testTakeNames();
    #endif
     testClosedCamera();
     testAudioTakes(audioFolder);
@@ -789,6 +1055,13 @@ int main(int argc, char* argv[])
     const auto muxFolder = root.getChildFile("mux");
     muxFolder.createDirectory();
     testSyntheticMux(muxFolder);
+   #endif
+    testEditModel();
+    testAudioAlign();
+   #if JUCE_WINDOWS
+    const auto editFolder = root.getChildFile("edit");
+    editFolder.createDirectory();
+    testEditRender(editFolder);
    #endif
     if (withVideo)
         testVideo(videoFolder);

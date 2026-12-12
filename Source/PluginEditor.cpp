@@ -27,6 +27,31 @@ namespace
         g.strokePath(p, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved));
     }
 
+    /** A frame with a play mark: the take editor. */
+    void paintEdit(juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        const auto frame = r.reduced(r.getWidth() * 0.05f, r.getHeight() * 0.18f);
+        g.drawRoundedRectangle(frame, 2.0f, 1.4f);
+        juce::Path play;
+        const auto c = frame.getCentre();
+        const auto s = frame.getHeight() * 0.28f;
+        play.addTriangle(c.x - s * 0.8f, c.y - s, c.x - s * 0.8f, c.y + s, c.x + s, c.y);
+        g.fillPath(play);
+    }
+
+    /** DawCam Editor: inside the plugin bundle (Contents/Resources) or next to the Standalone. */
+    juce::File editorApp()
+    {
+        const auto self = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+        for (const auto& dir : { self.getParentDirectory(), self.getParentDirectory().getSiblingFile("Resources") })
+        {
+            const auto app = dir.getChildFile("DawCam Editor.exe");
+            if (app.existsAsFile())
+                return app;
+        }
+        return {};
+    }
+
     void paintSwitch(juce::Graphics& g, juce::Rectangle<float> r)
     {
         using juce::MathConstants;
@@ -193,7 +218,9 @@ SettingsPanel::SettingsPanel(DawCamAudioProcessor& p)
                                   "the take starts and closes a few seconds after it ends.\n"
                                   "Only when a take folder is set: one chosen by hand, or the folder of a saved "
                                   "Live set. Rec still needs the window open.");
-    for (auto* t : { &saveMp4, &keepLossless, &recordInBackground })
+    openInEditor.setTooltip("On: when a take is saved, DawCam Editor opens it (titles, fades, a better sound).\n"
+                            "Only while this window is open. Off: open it with the editor button.");
+    for (auto* t : { &saveMp4, &keepLossless, &recordInBackground, &openInEditor })
     {
         t->setColour(juce::ToggleButton::textColourId, juce::Colours::white.withAlpha(0.9f));
         t->setColour(juce::ToggleButton::tickColourId, juce::Colours::white);
@@ -255,6 +282,7 @@ void SettingsPanel::resized()
     audioLabel.setBounds(16, 134, 100, 24);
     mp4Audio.setBounds(116, 134, w - 100, 24);
     recordInBackground.setBounds(16, 168, w, 24);
+    openInEditor.setBounds(16, 194, w, 24);
 }
 
 void SettingsPanel::refresh()
@@ -265,6 +293,7 @@ void SettingsPanel::refresh()
     quality.setSelectedId((int) processor.getVideoQuality() + 1, juce::dontSendNotification);
     mp4Audio.setSelectedId(processor.recorder.getMp4AudioCodec() == Muxer::AudioCodec::alac ? 2 : 1, juce::dontSendNotification);
     recordInBackground.setToggleState(processor.recorder.getRecordInBackground(), juce::dontSendNotification);
+    openInEditor.setToggleState(processor.recorder.getOpenTakesInEditor(), juce::dontSendNotification);
 
     // Without the MP4 the WAV is the only copy, and the MP4 options do not apply.
     keepLossless.setEnabled(mp4);
@@ -281,6 +310,7 @@ void SettingsPanel::apply()
     processor.setVideoQuality((VideoCapture::Quality) juce::jlimit(0, 2, quality.getSelectedId() - 1));
     processor.recorder.setMp4AudioCodec(mp4Audio.getSelectedId() == 2 ? Muxer::AudioCodec::alac : Muxer::AudioCodec::aac);
     processor.recorder.setRecordInBackground(recordInBackground.getToggleState());
+    processor.recorder.setOpenTakesInEditor(openInEditor.getToggleState());
     refresh();
 }
 
@@ -290,6 +320,7 @@ DawCamAudioProcessorEditor::DawCamAudioProcessorEditor(DawCamAudioProcessor& p)
       processor(p),
       switchButton("Switch camera", paintSwitch),
       folderButton("Output folder", paintFolder),
+      editButton("Edit the last take", paintEdit),
       settingsButton("Settings", paintGear),
       aboutButton("About", paintHelp),
       settings(p)
@@ -307,6 +338,10 @@ DawCamAudioProcessorEditor::DawCamAudioProcessorEditor(DawCamAudioProcessor& p)
 
     folderButton.onClick = [this] { chooseFolder(); };
     addAndMakeVisible(folderButton);
+
+    editButton.onClick = [this] { openEditor(processor.recorder.getLastFinishedMp4()); };
+    addAndMakeVisible(editButton);
+    lastOpenedInEditor = processor.recorder.getLastFinishedMp4();
 
     autoRecToggle.setTooltip("Record while the host records (or plays, see the menu next to it)");
     autoRecToggle.setColour(juce::ToggleButton::textColourId, juce::Colours::white.withAlpha(0.9f));
@@ -428,8 +463,29 @@ void DawCamAudioProcessorEditor::timerCallback()
                                       + processor.recorder.getFolder().getFullPathName() + ")"
                                 : "Output folder: " + processor.recorder.getFolder().getFullPathName());
 
+    const auto finished = processor.recorder.getLastFinishedMp4();
+    editButton.setTooltip(finished.existsAsFile() ? "Edit " + finished.getFileName() + " in DawCam Editor"
+                                                  : juce::String("Open DawCam Editor"));
+    if (processor.recorder.getOpenTakesInEditor() && finished.existsAsFile() && finished != lastOpenedInEditor
+        && ! status.recording)
+        openEditor(finished);
+
     if (needsRepaint)
         repaint();
+}
+
+void DawCamAudioProcessorEditor::openEditor(const juce::File& take)
+{
+    lastOpenedInEditor = take;
+    const auto app = editorApp();
+    if (! app.existsAsFile())
+    {
+        processor.recorder.reportError("DawCam Editor is not installed next to the plugin");
+        return;
+    }
+    // A separate process: the editor decodes and encodes video, which must not run inside the DAW.
+    if (! app.startAsProcess(take.existsAsFile() ? take.getFullPathName().quoted() : juce::String()))
+        processor.recorder.reportError("Could not start DawCam Editor");
 }
 
 void DawCamAudioProcessorEditor::paint(juce::Graphics& g)
@@ -524,6 +580,8 @@ void DawCamAudioProcessorEditor::resized()
 
     auto row = bounds.removeFromBottom(40).reduced(8, 8);
     folderButton.setBounds(row.removeFromLeft(24));
+    row.removeFromLeft(6);
+    editButton.setBounds(row.removeFromLeft(24));
     row.removeFromLeft(6);
     recButton.setBounds(row.removeFromRight(64));
     row.removeFromRight(6);

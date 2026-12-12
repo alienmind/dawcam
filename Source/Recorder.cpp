@@ -81,9 +81,28 @@ bool Recorder::hasChosenFolder() const
     return hostIsLive.load() && TakeFiles::liveSetFolder() != juce::File();
 }
 
+void Recorder::reportError(const juce::String& message)
+{
+    setMessage(message, true);
+}
+
 void Recorder::reportBackgroundRefused()
 {
     setMessage("AutoRec did not record with the window closed: choose a take folder or save the Live set", true);
+}
+
+juce::File Recorder::getLastFinishedMp4() const
+{
+    juce::File base;
+    {
+        const juce::ScopedLock sl(stateLock);
+        if (status.lastBase.isEmpty())
+            return {};
+        base = lastTakeFolder.getChildFile(status.lastBase);
+    }
+    // While the mux runs the camera's _video.mp4 is still there and the MP4 is half written.
+    const auto mp4 = base.withFileExtension("mp4");
+    return mp4.existsAsFile() && ! TakeFiles::videoOnlyFile(base).exists() ? mp4 : juce::File();
 }
 
 juce::File Recorder::getLastTakeFolder() const
@@ -286,7 +305,7 @@ void Recorder::startTake(bool automatic)
     take->wantsVideo = saveMp4.load();
     take->keepWav = keepLosslessAudio.load() || ! take->wantsVideo;
     take->codec = getMp4AudioCodec();
-    take->base = TakeFiles::uniqueBase(outFolder, TakeFiles::baseNameFor(juce::Time::getCurrentTime()), lastBase);
+    take->base = TakeFiles::uniqueBase(outFolder, TakeFiles::baseNameFor(juce::Time::getCurrentTime(), TakeFiles::currentSetName(hostIsLive.load())), lastBase);
     take->startTicks = juce::Time::getHighResolutionTicks();
     lastBase = take->base;
 
