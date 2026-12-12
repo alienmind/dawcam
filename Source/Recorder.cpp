@@ -1,5 +1,6 @@
 #include "Recorder.h"
 #include "Muxer.h"
+#include "SessionLog.h"
 #include "TakeFiles.h"
 
 namespace
@@ -126,7 +127,10 @@ public:
     JobStatus runJob() override
     {
         const auto finalMp4 = baseFile.withFileExtension("mp4");
+        SessionLog::write("mux " + baseFile.getFileName() + ": start");
         const auto result = Muxer::mux(videoOnly, wav, offsetSeconds, finalMp4, codec, [this] { return shouldExit(); });
+
+        SessionLog::write("mux " + baseFile.getFileName() + ": " + (result.ok ? juce::String("done") : "failed, " + result.error));
 
         juce::String note;
         if (result.ok)
@@ -237,6 +241,13 @@ bool Recorder::wantRecording(bool& automatic) const
     return automatic;
 }
 
+bool Recorder::canHoldAutoTake() const noexcept
+{
+    // Only a transport stop is held. AutoRec switched off, or the editor closing without
+    // background recording, ends the take at once.
+    return autoRec.load() && (editorOpen.load() || backgroundActive.load());
+}
+
 bool Recorder::autoRecWantsTake() const noexcept
 {
     if (! autoRec.load())
@@ -261,11 +272,36 @@ void Recorder::run()
             startFailure.clear();
 
         bool automatic = false;
-        const bool want = wantRecording(automatic);
+        bool want = wantRecording(automatic);
+
+        if (active != nullptr && active->automatic)
+        {
+            if (want)
+            {
+                active->lastWantedTicks = juce::Time::getHighResolutionTicks();
+                autoStopSince = 0;
+            }
+            else if (canHoldAutoTake())
+            {
+                // Debounce: the take ends only once the transport stayed stopped for the hold.
+                if (autoStopSince == 0)
+                    autoStopSince = juce::Time::getHighResolutionTicks();
+                want = secondsSince(autoStopSince) < autoRecStopHoldSeconds;
+            }
+            else
+            {
+                autoStopSince = 0;
+            }
+        }
+        if (active == nullptr)
+            autoStopSince = 0;
 
         // A new sample rate or channel count needs a new WAV. The next pass starts it.
         if (active != nullptr && audio.getFormatEpoch() != activeFormatEpoch)
+        {
+            SessionLog::write("take " + active->base.getFileName() + ": audio format changed, stopping");
             stopTake();
+        }
 
         if (! want)
             startFailure.clear();
@@ -273,7 +309,11 @@ void Recorder::run()
         if (want && active == nullptr && startFailure.isEmpty())
             startTake(automatic);
         else if (! want && active != nullptr)
+        {
+            SessionLog::write("take " + active->base.getFileName() + ": stop ("
+                              + juce::String(autoStopSince != 0 ? "transport stopped for the hold" : "Rec off, AutoRec off or window closed") + ")");
             stopTake();
+        }
 
         serviceFinishing();
         wait(pollMs);
@@ -307,6 +347,7 @@ void Recorder::startTake(bool automatic)
     take->codec = getMp4AudioCodec();
     take->base = TakeFiles::uniqueBase(outFolder, TakeFiles::baseNameFor(juce::Time::getCurrentTime(), TakeFiles::currentSetName(hostIsLive.load())), lastBase);
     take->startTicks = juce::Time::getHighResolutionTicks();
+    take->lastWantedTicks = take->startTicks;
     lastBase = take->base;
 
     activeFormatEpoch = audio.getFormatEpoch();
@@ -366,8 +407,13 @@ void Recorder::startTake(bool automatic)
     {
         startFailure = "Cannot record: " + take->audioError;
         setMessage(startFailure, true);
+        SessionLog::write("take " + take->base.getFileName() + ": " + startFailure);
         return;
     }
+
+    SessionLog::write("take " + take->base.getFileName() + ": start (" + (automatic ? "AutoRec" : "Rec") + ", "
+                      + (take->audio != nullptr ? juce::String(rate, 0) + " Hz" : "no audio: " + take->audioError) + ", "
+                      + (take->video != nullptr ? "video" : "no video") + ") in " + outFolder.getFullPathName());
 
     {
         const juce::ScopedLock sl(stateLock);
@@ -445,11 +491,16 @@ bool Recorder::finishIfDone(Take& take)
     if (length <= 0.0)
         length = juce::Time::highResolutionTicksToSeconds(take.stopTicks - take.startTicks);
 
+    // AutoRec: the hold adds seconds after the stop, so judge by how long the transport ran.
+    if (take.automatic)
+        length = juce::jmin(length, juce::Time::highResolutionTicksToSeconds(take.lastWantedTicks - take.startTicks));
+
     if (length < minClipSeconds)
     {
         if (take.audio != nullptr) take.audio->file.deleteFile();
         if (take.video != nullptr && ! videoTimedOut) take.video->file.deleteFile();
         setMessage("Dropped a " + juce::String(juce::roundToInt(length * 1000.0)) + " ms clip", false);
+        SessionLog::write("take " + take.base.getFileName() + ": dropped, " + juce::String(length, 2) + " s");
         return true;
     }
 
@@ -500,6 +551,10 @@ bool Recorder::finishIfDone(Take& take)
                                          "Settings > Lossless takes any rate). Use the WAV.";
         }
     }
+
+    SessionLog::write("take " + take.base.getFileName() + ": closed, audio " + juce::String(audioSeconds, 2) + " s, video "
+                      + juce::String(videoFrames) + " frames" + (problems.isEmpty() ? juce::String() : ", " + problems.joinIntoString(", "))
+                      + (muxQueued ? ", mux queued" : ""));
 
     // The .log first: the mux job appends its result to it, or deletes it (Settings).
     writeLog(take, audioSeconds, mp4Note);

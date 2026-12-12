@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "SessionLog.h"
 
 namespace
 {
@@ -42,6 +43,7 @@ DawCamAudioProcessor::DawCamAudioProcessor()
     }
 
     recorder.setHostIsLive(juce::PluginHostType().isAbletonLive());
+    SessionLog::instanceCreated();
 
     // The camera is not touched here: it opens in editorOpened(), or in timerCallback() when
     // AutoRec fires with the window closed and the user allowed that in Settings.
@@ -57,6 +59,7 @@ DawCamAudioProcessor::~DawCamAudioProcessor()
     recorder.shutdown();
     if (backgroundOn)
         videoCapture.close();
+    SessionLog::instanceDestroyed();
 }
 
 void DawCamAudioProcessor::parameterChanged(const juce::String& id, float value)
@@ -70,8 +73,10 @@ void DawCamAudioProcessor::parameterChanged(const juce::String& id, float value)
         recorder.setFollow(juce::roundToInt(value) == 1 ? Recorder::Follow::play : Recorder::Follow::record);
 }
 
-void DawCamAudioProcessor::prepareToPlay(double sampleRate, int)
+void DawCamAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    SessionLog::write("prepareToPlay " + juce::String(sampleRate, 0) + " Hz, " + juce::String(samplesPerBlock) + " samples, "
+                      + juce::String(getMainBusNumInputChannels()) + " ch");
     audioCapture.prepare(sampleRate, getMainBusNumInputChannels());
 }
 
@@ -144,6 +149,7 @@ void DawCamAudioProcessor::editorOpened()
 {
     JUCE_ASSERT_MESSAGE_THREAD
     editorIsOpen = true;
+    SessionLog::write("editor opened, camera " + (selectedCamera.isNotEmpty() ? selectedCamera : juce::String("(first)")));
 
     // A background take keeps going: opening the camera again would end it.
     if (! (backgroundOn && videoCapture.isOpen()))
@@ -159,6 +165,7 @@ void DawCamAudioProcessor::editorClosed()
 {
     JUCE_ASSERT_MESSAGE_THREAD
     editorIsOpen = false;
+    SessionLog::write("editor closed");
 
     // A window closed mid-take must not resume recording when it is opened again.
     if (auto* rec = parameters.getParameter(recId))
@@ -170,6 +177,7 @@ void DawCamAudioProcessor::editorClosed()
                    && recorder.hasChosenFolder();
     if (keep)
     {
+        SessionLog::write("background AutoRec: keeps the running take");
         backgroundOn = true;
         backgroundIdleSince = 0;
         recorder.setBackgroundActive(true);
@@ -202,6 +210,7 @@ void DawCamAudioProcessor::timerCallback()
             return;
         }
 
+        SessionLog::write("background AutoRec: opening the camera");
         // The camera first: a take that starts before it is open gets no video.
         if (recorder.getSaveMp4())
             videoCapture.open(selectedCamera);
@@ -223,6 +232,7 @@ void DawCamAudioProcessor::timerCallback()
 
 void DawCamAudioProcessor::stopBackground()
 {
+    SessionLog::write("background AutoRec: closing the camera");
     recorder.setBackgroundActive(false);
     backgroundOn = false;
     backgroundIdleSince = 0;

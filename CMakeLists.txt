@@ -60,6 +60,7 @@ set(DAWCAM_CORE_SOURCES
     Source/VideoCapture.cpp
     Source/TakeFiles.cpp
     Source/Muxer.cpp
+    Source/SessionLog.cpp
 )
 
 # The take editor's engine: decode, draw, encode, match audio. Used by DawCamEditor and the tests.

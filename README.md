@@ -45,7 +45,8 @@ Pro Tools Developer can load it.
   `<folder of the open set>\DawCam`, elsewhere to `Videos\DawCam`.
 - **Rec**: manual start and stop.
 - **AutoRec**: recording follows the host. `Play` (default) records whenever the host plays.
-  `Record` records while the host plays and records.
+  `Record` records while the host plays and records. A take goes on for 3 s after the host
+  stops, so stopping and starting again quickly stays one take.
 - **Settings** (gear icon):
   - `Save the MP4 (video + audio)`: on by default. Off records audio only.
   - `Keep the lossless audio (WAV + log)`: off by default. Also keeps a 32-bit float WAV and

@@ -16,6 +16,10 @@
 
     A take that is stopping finishes on its own while the next one starts, so a stop followed
     by a quick start keeps both.
+
+    AutoRec takes are debounced: a transport stop ends the take only after it lasted
+    autoRecStopHoldSeconds, so stop and play bursts stay one take, and a take whose transport
+    ran for less than minClipSeconds is dropped even if the hold made the file longer.
 */
 class Recorder : private juce::Thread
 {
@@ -106,6 +110,10 @@ public:
     /** Clips shorter than this are deleted instead of kept. */
     static constexpr double minClipSeconds = 1.0;
 
+    /** An AutoRec take keeps recording this long after the transport stops. Play again within
+        it and the take goes on. The file ends with this much of whatever the bus played. */
+    static constexpr double autoRecStopHoldSeconds = 3.0;
+
     struct Status
     {
         bool recording = false;
@@ -132,6 +140,7 @@ private:
         bool automatic = false;
         juce::int64 startTicks = 0;
         juce::int64 stopTicks = 0;
+        juce::int64 lastWantedTicks = 0;   // AutoRec: the last time the transport asked for the take
         juce::uint32 stopSeq = 0;
         std::shared_ptr<AudioTake> audio;
         std::shared_ptr<VideoTake> video;
@@ -147,6 +156,7 @@ private:
 
     void run() override;
     bool wantRecording(bool& automatic) const;
+    bool canHoldAutoTake() const noexcept;
     void startTake(bool automatic);
     void stopTake();
     void serviceFinishing();
@@ -173,6 +183,7 @@ private:
     std::unique_ptr<Take> active;
     std::vector<std::unique_ptr<Take>> finishing;
     int nextTakeId = 1;
+    juce::int64 autoStopSince = 0;   // when the transport stopped asking for the AutoRec take, 0 if it asks
     int activeFormatEpoch = 0;
     juce::File lastBase;
     juce::String startFailure;   // why the last start failed, so it is not retried every 10 ms

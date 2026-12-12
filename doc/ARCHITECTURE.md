@@ -52,6 +52,7 @@ Source/
   Recorder.h/.cpp          when takes start and stop, take .log, short clip removal
   Muxer.h/.cpp             final MP4: H.264 copy + AAC or ALAC
   TakeFiles.h/.cpp         file names, set name, Live set folder
+  SessionLog.h/.cpp        session.log in the user's app data, flushed line by line
   Edit/                    the take editor's engine, shared by DawCam Editor and the tests
     EditModel              settings, title and fade timing, drawing the overlays
     MediaIO                Media Foundation: decode frames, encode H.264, read any audio
@@ -154,9 +155,18 @@ that finalize, and its measured offset includes it.
 
 `Recorder` wants a take when Rec is on, or AutoRec is on and the transport matches the follow
 mode. On a change it starts or stops. A stopped take goes on the `finishing` list and finishes
-on its own while a new take may already be running. Once audio and video are both closed:
+on its own while a new take may already be running.
 
-- shorter than 1 s (longest of audio and video): all its files are deleted;
+AutoRec takes are debounced. When the transport stops, the take records on for
+`autoRecStopHoldSeconds` (3 s); play again within it and the take goes on, so stop and play
+bursts make one file, not one per press. The file ends with those 3 s of whatever the bus played
+(silence or a tail). Only a transport stop is held: AutoRec turned off, or the window closing
+without background recording, ends the take at once. Rec takes are never held.
+
+Once audio and video are both closed:
+
+- shorter than 1 s (longest of audio and video): all its files are deleted. For an AutoRec take
+  the length is how long the transport ran, without the hold;
 - otherwise an empty WAV is deleted and the `.log` is written. When the mux succeeds and
   the take does not keep its WAV, the mux job deletes the WAV and the `.log`. A failed or
   impossible mux always keeps them.
@@ -172,6 +182,19 @@ new one starts if still wanted.
 
 File names come from the start time to the second. If any of `.wav`, `.mp4`, `.log` (or a `.txt` from older versions) exists, or
 the name equals the previous take's, `_2`, `_3`... is appended.
+
+## Session log
+
+`SessionLog` appends one line per event to `%APPDATA%\DawCam\session.log` (the JUCE
+`userApplicationDataDirectory`): instances created and destroyed, `prepareToPlay`, the editor,
+background AutoRec, the camera opening, closing and its errors, the encoder chosen, each take's
+start, stop, close or drop, and each mux. Each line is flushed with `FlushFileBuffers`, so the
+lines before a crash or a blue screen are on disk. Every process writes to the same file; each
+line carries an 8-digit session id. A new session notes ids from the file's last 256 KB with a
+`session start` but no `session end`. Over 1 MB the file moves to `session.old.log` when a
+session starts. It locks and writes to disk, so it is never called from the audio thread, and
+only for events, never per block or per frame. The test app writes to it too (its lines say
+`DawCamTests.exe`), and never writes a `session end`.
 
 ## Mux
 

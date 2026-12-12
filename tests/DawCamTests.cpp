@@ -181,7 +181,7 @@ namespace
             hold(500);
             check(! recorder.getStatus().recording, "Follow Record ignores plain Play");
 
-            host.recording = true;          // take 1, 2 s
+            host.recording = true;          // take 1, 2 s, plus the AutoRec stop hold
             hold(2000);
             check(recorder.getStatus().recording && recorder.getStatus().automatic, "host Record starts an AutoRec take");
             host.recording = false;
@@ -199,7 +199,7 @@ namespace
             waitIdle(recorder);
             check(recorder.getStatus().message.startsWith("Dropped a"), "0.3 s blip dropped: " + recorder.getStatus().message);
 
-            host.playing = true;            // take 2 and 3, 1.5 s each with a 30 ms stop between
+            host.playing = true;            // 1.5 s, a 30 ms stop, 1.5 s: the hold keeps it one take
             host.recording = true;
             hold(1500);
             host.recording = false;
@@ -222,15 +222,17 @@ namespace
 
         const auto wavs = files(folder, "*.wav");
         const auto logs = files(folder, "*.log");
-        check(wavs.size() == 4, "4 WAV files kept (2.0, 1.5, 1.5, 1.2 s), found " + juce::String(wavs.size()));
+        // AutoRec takes run on for the stop hold after the transport stops.
+        const auto h = Recorder::autoRecStopHoldSeconds;
+        check(wavs.size() == 3, "3 WAV files kept (2.0 + hold, 3.03 + hold, 1.2 s), found " + juce::String(wavs.size()));
         check(logs.size() == wavs.size(), "one .log per WAV");
 
-        const double expected[] = { 2.0, 1.5, 1.5, 1.2 };
+        const double expected[] = { 2.0 + h, 3.03 + h, 1.2 };
         for (int i = 0; i < wavs.size(); ++i)
         {
             juce::String detail;
             const auto seconds = checkRampWav(wavs[i], detail);
-            const auto target = i < 4 ? expected[i] : 0.0;
+            const auto target = i < 3 ? expected[i] : 0.0;
             check(seconds > 0.0 && std::abs(seconds - target) < 0.15,
                   wavs[i].getFileName() + ": " + detail + ", " + juce::String(seconds, 3) + " s, continuous ramp");
         }
