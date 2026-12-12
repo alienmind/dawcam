@@ -1,7 +1,33 @@
 # Promo video
 
-A YouTube ad for DAWCam, built from a real performance recorded with DAWCam itself. Plan only:
-nothing in `video/` exists yet. Status (2026-12-12): plan agreed with the maintainer.
+A YouTube ad for DAWCam, built from a real performance recorded with DAWCam itself.
+
+Status (2026-12-12): published. The ad is public on the AlienMind channel as "DAWCam promo":
+https://youtu.be/FUtRxhM37O4 (the third render; the maintainer approved it as the real ad).
+The picture and the music are an existing performance from the AlienMind channel ("2026.06 -
+Dark Cyber Jam", downloaded from YouTube Studio at 720p, from 110 s). The DAWCam window, the
+master bus row, the chips and the file card are drawn by the composition. Voice by ElevenLabs
+(voice below). About 42 s, 1920x1080. The upload is a 1.5 Mbit/s encode of the render: the
+browser upload takes at most 10 MB.
+
+Build it:
+
+```
+cd video
+pnpm install
+# the performance as tmp/promo/source/performance.mp4, doc/logo.jpg as tmp/promo/logo.jpg
+node --env-file=../../strdltn/.env scripts/make_voice_elevenlabs.mjs
+pnpm render            # tmp/promo/out/promo.mp4, 16:9 for YouTube
+pnpm render:vertical   # tmp/promo/out/dawcam-promo-vertical.mp4, 9:16 for Instagram and Shorts
+```
+
+The 9:16 cut (`PromoVertical`, 1080x1920) is the same composition, scenes, voice and captions.
+`useVertical()` in `src/Promo.tsx` moves the overlays: captions and cards stay out of the top
+250 px and the bottom 400 px, where Instagram draws its own buttons and text, and the plugin
+window is 1.5 times larger.
+
+`pnpm studio` previews it. The `Contact` composition renders a contact sheet of the performance
+to pick `performanceStart` in `script.json`.
 
 ## Decisions
 
@@ -15,6 +41,14 @@ nothing in `video/` exists yet. Status (2026-12-12): plan agreed with the mainta
   close-ups; crop or blur the host's title bar if it shows one.
 - Written **DAWCam** in captions, titles and the end card.
 - Work happens on the `video` branch.
+- **It opens by saying what DAWCam is:** "DAWCam is a DAW plugin that lets you record your
+  jams, and keeps the video in sync." (the maintainer, 2026-12-12).
+- **DAWCam is said "dahw-cam"**: one word, two syllables, DAW not spelled out. DAW alone is
+  "dahw" too. `SAY` in `scripts/make_voice_elevenlabs.mjs` respells them for the voice;
+  captions keep the written line.
+- **Captions follow the voice**, one sentence at a time, timed from ElevenLabs' character
+  alignment (`captions.json`, written by the voice step).
+- The published ad has no face on screen (the performance shows hands and gear).
 
 ## What is reused from [str]dltn
 
@@ -31,7 +65,9 @@ Not reused: the scripted capture. [str]dltn drives VS Code through the Chrome De
 A DAW and a JUCE plugin window are native windows, so the screen part is performed by hand and
 recorded, not scripted.
 
-## Recording session (maintainer)
+## A later version: recording session (maintainer)
+
+Not needed for the published ad. This is the plan for a version shot with DAWCam itself.
 
 One session at the desk. Three things record at once:
 
@@ -55,19 +91,21 @@ recording by it, so the DAWCam picture, the screen and the music line up.
 
 16:9 1080p master. A 6 s bumper and a 9:16 cut for Shorts come from the same composition.
 
-| # | Shot | Voice (draft) |
+Planned for the recorded version. The published ad's lines are in `video/script.json`.
+
+| # | Shot | Voice (plan) |
 |---|---|---|
 | 01-hook | The performance, DAWCam picture over the screen | "Your set. Your face. One file." |
 | 02-insert | DAWCam dropped on the master bus | "Put DAWCam at the end of your master." |
 | 03-camera | Window opens, preview, camera picked | "Pick a camera." |
 | 04-autorec | Play or record in the DAW, the red ring comes on | "Hit play. It records with you." |
 | 05-perform | The performance, cuts between screen and DAWCam picture | none, music up |
-| 06-settings | Settings: quality, lossless ALAC | "Up to 1080p. Lossless audio if you want it." |
+| 06-settings | Settings: quality, lossless ALAC | "Up to 4K video, and lossless audio if you want it." |
 | 07-saved | Stop, "Saved dawcam_...", the folder, the MP4 plays | "Stop. It is already one MP4, in sync." |
 | 08-end | End card: new logo, "Free and open source. VST3 for Windows.", landing page | "DAWCam. Free, at alienmind dot e u." |
 
-The voice lines are draft 1. Rewrite them as speech before voicing ([str]dltn's narration was
-found robotic for its sentences, not the voice).
+Rewrite the lines as speech before voicing ([str]dltn's narration was found robotic for its
+sentences, not the voice).
 
 ## Layout
 

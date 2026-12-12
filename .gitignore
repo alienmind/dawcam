@@ -75,3 +75,6 @@ CMakeUserPresets.json
 # Scratch work
 tmp/*
 !tmp/.gitkeep
+
+# Promo video (video/)
+video/node_modules/
