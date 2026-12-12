@@ -23,6 +23,8 @@
 #define Vst3Bundle ArtDir + "\VST3\DawCam.vst3"
 #define AaxBundle  ArtDir + "\AAX\DawCam.aaxplugin"
 #define StandaloneExe ArtDir + "\Standalone\DawCam.exe"
+; DawCam Editor: inside the plugin bundles already (Contents\Resources), and next to the Standalone.
+#define EditorExe ArtDir + "\Standalone\DawCam Editor.exe"
 
 #if !FileExists(Vst3Bundle + "\Contents\x86_64-win\DawCam.vst3")
   #error VST3 not found. Build DawCam_VST3 first, or pass /DArtDir=...
@@ -86,11 +88,21 @@ Source: "{#AaxBundle}\*"; DestDir: "{code:GetAaxDir}\DawCam.aaxplugin"; Componen
 #endif
 #ifdef HaveStandalone
 Source: "{#StandaloneExe}"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion
+#if FileExists(EditorExe)
+Source: "{#EditorExe}"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion
+#endif
 #endif
 
-#ifdef HaveStandalone
 [Icons]
+#ifdef HaveStandalone
 Name: "{autoprograms}\DAWCam"; Filename: "{app}\DawCam.exe"; Components: standalone
+Name: "{autoprograms}\DAWCam Editor"; Filename: "{app}\DawCam Editor.exe"; Components: standalone
+#endif
+; Without the Standalone, the editor in the VST3 bundle gets the Start menu entry.
+#ifdef HaveStandalone
+Name: "{autoprograms}\DAWCam Editor"; Filename: "{code:GetVst3Dir}\DawCam.vst3\Contents\Resources\DawCam Editor.exe"; Components: vst3 and not standalone
+#else
+Name: "{autoprograms}\DAWCam Editor"; Filename: "{code:GetVst3Dir}\DawCam.vst3\Contents\Resources\DawCam Editor.exe"; Components: vst3
 #endif
 ; No "Launch DAWCam" box at the end on purpose: the Standalone can take the audio interface
 ; and the webcam that a running DAW needs.

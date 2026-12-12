@@ -46,7 +46,7 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path build/DawCam_artefacts/Release/VST3/DawCam.vst3 -DestinationPath "dist/DawCam-$version-windows-vst3.zip"
           Compress-Archive -Path build/DawCam_artefacts/Release/AAX/DawCam.aaxplugin -DestinationPath "dist/DawCam-$version-windows-aax-experimental.zip"
-          Compress-Archive -Path build/DawCam_artefacts/Release/Standalone/DawCam.exe -DestinationPath "dist/DawCam-$version-windows-standalone.zip"
+          Compress-Archive -Path build/DawCam_artefacts/Release/Standalone/DawCam.exe, "build/DawCam_artefacts/Release/Standalone/DawCam Editor.exe" -DestinationPath "dist/DawCam-$version-windows-standalone.zip"
           Get-ChildItem dist
 
       # Inno Setup 6 is preinstalled on windows-latest (Windows Server 2025 image readme lists
@@ -159,6 +159,7 @@ jobs:
           - **VST3**: or unzip and copy \`DawCam.vst3\` into \`C:\Program Files\Common Files\VST3\`.
           - **Standalone**: \`DawCam.exe\`. No play head, so AutoRec never fires: use Rec.
           - The plugin records the webcam and the audio through it into one MP4.
+          - **DAWCam Editor** (in the Start menu, or the editor button in the plugin): titles at the start and end, a picture, fades, and the sound swapped for a better render of the same music. It comes inside the plugin bundle and next to the Standalone.
 
           **macOS (audio only for now)**
           - **Installer**: \`DawCam-$GITHUB_REF_NAME-macos.pkg\`. Not signed or notarized: right-click it, Open, then Open again (or allow it in System Settings > Privacy & Security).

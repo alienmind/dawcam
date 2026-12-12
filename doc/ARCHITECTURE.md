@@ -24,11 +24,19 @@
 ## Files of a take
 
 ```
-dawcam_YYYYMMDD_HHMMSS.mp4         final: H.264 copied + AAC 192 kbit/s or ALAC 24-bit
-dawcam_YYYYMMDD_HHMMSS_video.mp4   camera output, deleted after a good mux
-dawcam_YYYYMMDD_HHMMSS.wav         audio through the plugin, 32-bit float, host rate
-dawcam_YYYYMMDD_HHMMSS.log         formats, lengths, video_start_minus_audio_start_ms, errors
+<set>_YYYYMMDD_HHMMSS.mp4         final: H.264 copied + AAC 192 kbit/s or ALAC 24-bit
+<set>_YYYYMMDD_HHMMSS_video.mp4   camera output, deleted after a good mux
+<set>_YYYYMMDD_HHMMSS.wav         audio through the plugin, 32-bit float, host rate
+<set>_YYYYMMDD_HHMMSS.log         formats, lengths, video_start_minus_audio_start_ms, errors
 ```
+
+`<set>` comes from `TakeFiles::currentSetName`, read once when the take starts, on the Recorder
+thread. First the host's main window title: the top-level, unowned, visible window of our own
+process, read with `InternalGetWindowText` (`GetWindowText` would send `WM_GETTEXT` to the
+message thread and wait on it). The title must name a known host ("Piano* - Ableton Live 12
+Suite" gives "Piano"); the title sees a Save As at once. Then, in Live, the `.als` name from the
+log line that also gives the folder. Otherwise `dawcam`. Only Live's title format was seen; the
+other hosts' formats in `setNameFromWindowTitle` are guesses.
 
 The WAV and `.log` are kept when the user asks (Keep the lossless audio), when the MP4 is off
 (audio only), or when the mux fails or is impossible: they are needed to rebuild the take.
@@ -43,7 +51,14 @@ Source/
   VideoCapture.h/.cpp      Media Foundation camera, preview, H.264 writer
   Recorder.h/.cpp          when takes start and stop, take .log, short clip removal
   Muxer.h/.cpp             final MP4: H.264 copy + AAC or ALAC
-  TakeFiles.h/.cpp         file names, Live set folder
+  TakeFiles.h/.cpp         file names, set name, Live set folder
+  SessionLog.h/.cpp        session.log in the user's app data, flushed line by line
+  Edit/                    the take editor's engine, shared by DawCam Editor and the tests
+    EditModel              settings, title and fade timing, drawing the overlays
+    MediaIO                Media Foundation: decode frames, encode H.264, read any audio
+    AudioAlign             where a take sits in another recording (cross-correlation)
+    EditRender             one edited MP4: frames drawn and re-encoded, sound cut and faded, mux
+Editor/                    DawCam Editor app: window, preview, frame player thread
 resources/about_logo.jpg   embedded with juce_add_binary_data
 tests/DawCamTests.cpp     runs the capture code without a host
 ```
@@ -140,9 +155,18 @@ that finalize, and its measured offset includes it.
 
 `Recorder` wants a take when Rec is on, or AutoRec is on and the transport matches the follow
 mode. On a change it starts or stops. A stopped take goes on the `finishing` list and finishes
-on its own while a new take may already be running. Once audio and video are both closed:
+on its own while a new take may already be running.
 
-- shorter than 1 s (longest of audio and video): all its files are deleted;
+AutoRec takes are debounced. When the transport stops, the take records on for
+`autoRecStopHoldSeconds` (3 s); play again within it and the take goes on, so stop and play
+bursts make one file, not one per press. The file ends with those 3 s of whatever the bus played
+(silence or a tail). Only a transport stop is held: AutoRec turned off, or the window closing
+without background recording, ends the take at once. Rec takes are never held.
+
+Once audio and video are both closed:
+
+- shorter than 1 s (longest of audio and video): all its files are deleted. For an AutoRec take
+  the length is how long the transport ran, without the hold;
 - otherwise an empty WAV is deleted and the `.log` is written. When the mux succeeds and
   the take does not keep its WAV, the mux job deletes the WAV and the `.log`. A failed or
   impossible mux always keeps them.
@@ -158,6 +182,19 @@ new one starts if still wanted.
 
 File names come from the start time to the second. If any of `.wav`, `.mp4`, `.log` (or a `.txt` from older versions) exists, or
 the name equals the previous take's, `_2`, `_3`... is appended.
+
+## Session log
+
+`SessionLog` appends one line per event to `%APPDATA%\DawCam\session.log` (the JUCE
+`userApplicationDataDirectory`): instances created and destroyed, `prepareToPlay`, the editor,
+background AutoRec, the camera opening, closing and its errors, the encoder chosen, each take's
+start, stop, close or drop, and each mux. Each line is flushed with `FlushFileBuffers`, so the
+lines before a crash or a blue screen are on disk. Every process writes to the same file; each
+line carries an 8-digit session id. A new session notes ids from the file's last 256 KB with a
+`session start` but no `session end`. Over 1 MB the file moves to `session.old.log` when a
+session starts. It locks and writes to disk, so it is never called from the audio thread, and
+only for events, never per block or per frame. The test app writes to it too (its lines say
+`DawCamTests.exe`), and never writes a `session end`.
 
 ## Mux
 
@@ -178,12 +215,40 @@ In Ableton Live the default folder is `<folder of the open set>/DawCam`. Live gi
 no set path, so `TakeFiles::liveSetFolder` reads the last `Loading document` line of Live's
 Log.txt. Choosing a folder by hand turns this off. Other hosts use `Videos/DawCam`.
 
+## DawCam Editor
+
+A separate executable (`DawCamEditor` target, "DawCam Editor.exe"), so decoding and a full
+re-encode never run in the DAW's process. The build copies it into each plugin bundle's
+`Contents/Resources` and next to the Standalone; the plugin finds it there from its own module
+path and starts it with the take as the only argument. It runs one instance: a second start
+hands the file to the open window.
+
+- **Preview**: `FramePlayer` owns a `MediaIO::VideoReader` on its own thread (Media Foundation
+  per thread) and publishes copies of frames. The preview draws with `Edit::drawOverlays`, the
+  same function the render uses.
+- **Render** (`EditRender::render`, worker thread): every frame decoded to RGB32, overlays and
+  the fade drawn with JUCE `Graphics`, converted to NV12 (BT.709, limited range) and encoded
+  with the sink writer at about 0.12 bit per pixel and frame. Frame times are kept, so a
+  camera's uneven timing stays as it was. The sound is cut to the first frame, faded and written
+  to a WAV, then `Muxer::mux` with offset 0 builds the MP4. Temporary files are deleted on
+  success and failure.
+- **Take sound**: `<base>.wav` from `video_start_minus_audio_start_ms` in the `.log` when both
+  are kept (exact), else the MP4's own track.
+- **Another sound**: `AudioAlign::find` reduces both to mono at 4 kHz and cross-correlates up to
+  60 s of the take against up to 30 min of the other file with one FFT, normalised by the
+  other's energy under the take at each lag. Good to 0.25 ms. The result is where in the other
+  file the first video frame is.
+
 ## Tests
 
 `DawCamTests [folder] [--no-video]` records takes with a fake audio thread and, without
 `--no-video`, the real camera, then reads the files back. It always runs the synthetic mux
 tests: a generated H.264 clip and WAV muxed with AAC and ALAC at 44.1, 48 and 96 kHz, checked
 for A/V sync within 0.1 ms and, for ALAC, bit-exact audio. Also:
+the take editor's engine: title timing, `.log` offset, alignment on synthetic noise (found to
+the sample), a write and read round trip (orientation, colour), and two renders of a synthetic
+take (fade from black, title placed, sound lined up within 0.3 ms with ALAC and 5 ms with AAC
+after a swap at another sample rate).
 `DawCamTests --list-cameras` (opens none) and
 `DawCamTests --mux <video.mp4> <take.wav> <offset_s> <out.mp4> [alac]`.
 

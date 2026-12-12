@@ -1,4 +1,5 @@
 #include "VideoCapture.h"
+#include "SessionLog.h"
 
 #include <juce_core/juce_core.h>
 #include <deque>
@@ -278,6 +279,7 @@ struct VideoCapture::Impl : public juce::Thread
 
     void setError(const juce::String& e)
     {
+        SessionLog::write("camera: " + e);
         const juce::ScopedLock sl(lock);
         error = e;
     }
@@ -436,6 +438,8 @@ struct VideoCapture::Impl : public juce::Thread
         if (index < 0)
             index = 0;
 
+        SessionLog::write("camera: opening " + names[index] + (wanted.isNotEmpty() && names[index] != wanted ? " (" + wanted + " not found)" : juce::String()));
+
         auto hr = list.devices[index]->ActivateObject(IID_PPV_ARGS(&source));
         if (FAILED(hr))
         {
@@ -460,6 +464,7 @@ struct VideoCapture::Impl : public juce::Thread
                    + (chosen.isNotEmpty() ? " (" + chosen + ")" : juce::String())
                    + (deviceManager != nullptr ? ", GPU frames" : ", CPU frames");
         error = {};
+        SessionLog::write("camera: open, " + openName + ", " + formatText);
     }
 
     /** A D3D11 device for the capture engine and the encoder, so frames stay on the GPU as
@@ -700,6 +705,10 @@ struct VideoCapture::Impl : public juce::Thread
 
     void closeCamera()
     {
+        const bool wasOpen = source != nullptr || engine != nullptr;
+        if (wasOpen)
+            SessionLog::write("camera: closing");
+
         if (engine != nullptr && previewing)
         {
             engine->StopPreview();
@@ -728,6 +737,9 @@ struct VideoCapture::Impl : public juce::Thread
         deviceManager.Reset();
         d3dDevice.Reset();
         width = height = 0;
+
+        if (wasOpen)
+            SessionLog::write("camera: closed");
 
         const juce::ScopedLock sl(lock);
         openName = {};
@@ -909,11 +921,21 @@ struct VideoCapture::Impl : public juce::Thread
 
         juce::String failure;
         // Hardware encoders do not take every input type, so fall back to the software MFT.
-        if (! createWriter(active->file, true, failure))
+        if (createWriter(active->file, true, failure))
         {
+            SessionLog::write("camera: encoding " + active->file.getFileName() + " (hardware H.264)");
+        }
+        else
+        {
+            SessionLog::write("camera: hardware H.264 refused (" + failure + "), trying software");
             active->file.deleteFile();
-            if (! createWriter(active->file, false, failure))
+            if (createWriter(active->file, false, failure))
             {
+                SessionLog::write("camera: encoding " + active->file.getFileName() + " (software H.264)");
+            }
+            else
+            {
+                SessionLog::write("camera: no encoder: " + failure);
                 active->file.deleteFile();
                 closeTake(*active, failure);
                 active.reset();
@@ -967,6 +989,9 @@ struct VideoCapture::Impl : public juce::Thread
 
         juce::String failure = reason;
 
+        SessionLog::write("camera: finalizing " + active->file.getFileName() + ", " + juce::String(active->framesWritten) + " frames"
+                          + (reason.isNotEmpty() ? " (" + reason + ")" : juce::String()));
+
         if (writer != nullptr)
         {
             if (active->framesWritten > 0)
@@ -989,6 +1014,7 @@ struct VideoCapture::Impl : public juce::Thread
         active->height = (int) height;
         active->fps = fps();
         active->durationSeconds = active->framesWritten > 0 ? (double) lastTime / 1.0e7 + 1.0 / fps() : 0.0;
+        SessionLog::write("camera: finalized " + active->file.getFileName() + (failure.isNotEmpty() ? ", " + failure : juce::String()));
         closeTake(*active, failure);
         active.reset();
         baseTime = -1;

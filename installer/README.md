@@ -54,7 +54,7 @@ Standalone and runs
 After a build on a Mac:
 
 ```
-installer/macos/build-pkg.sh 0.6.5 [artefact dir] [out dir]
+installer/macos/build-pkg.sh 0.7.0 [artefact dir] [out dir]
 ```
 
 Defaults: `build/DawCam_artefacts/Release`, output to `build/installer`. One component pkg

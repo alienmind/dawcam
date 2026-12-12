@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
 
-project(DawCam VERSION 0.6.5 LANGUAGES CXX)
+project(DawCam VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,6 +60,15 @@ set(DAWCAM_CORE_SOURCES
     Source/VideoCapture.cpp
     Source/TakeFiles.cpp
     Source/Muxer.cpp
+    Source/SessionLog.cpp
+)
+
+# The take editor's engine: decode, draw, encode, match audio. Used by DawCamEditor and the tests.
+set(DAWCAM_EDIT_SOURCES
+    Source/Edit/EditModel.cpp
+    Source/Edit/AudioAlign.cpp
+    Source/Edit/MediaIO.cpp
+    Source/Edit/EditRender.cpp
 )
 
 target_sources(DawCam PRIVATE
@@ -96,9 +105,64 @@ if(WIN32)
     target_link_libraries(DawCam PRIVATE mfplat mf mfreadwrite mfuuid ole32 d3d11)
 endif()
 
+# DawCam Editor: titles, a picture, fades and a swapped sound for a finished take. Its own
+# process, so decoding and re-encoding never run inside the DAW. Windows only (Media Foundation).
+if(WIN32)
+    juce_add_gui_app(DawCamEditor
+        PRODUCT_NAME "DawCam Editor"
+        COMPANY_NAME "AlienMind"
+    )
+    target_sources(DawCamEditor PRIVATE
+        Editor/Main.cpp
+        Editor/EditorComponent.cpp
+        Editor/FramePlayer.cpp
+        Source/Muxer.cpp
+        ${DAWCAM_EDIT_SOURCES}
+    )
+    target_include_directories(DawCamEditor PRIVATE Source)
+    target_compile_definitions(DawCamEditor PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_APPLICATION_NAME_STRING="DawCam Editor"
+        JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}"
+        DAWCAM_VERSION="${PROJECT_VERSION}"
+    )
+    target_link_libraries(DawCamEditor
+        PRIVATE
+            juce::juce_gui_basics
+            juce::juce_audio_formats
+            juce::juce_dsp
+            mfplat mf mfreadwrite mfuuid ole32 propsys
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_lto_flags
+            juce::juce_recommended_warning_flags
+    )
+
+    # The plugin starts the editor from its own bundle (VST3, AAX) or folder (Standalone), so
+    # every package that carries the plugin carries the editor too.
+    foreach(format_target DawCam_VST3 DawCam_AAX)
+        if(TARGET ${format_target})
+            add_dependencies(${format_target} DawCamEditor)
+            add_custom_command(TARGET ${format_target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${format_target}>/../Resources"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:DawCamEditor>"
+                        "$<TARGET_FILE_DIR:${format_target}>/../Resources/"
+                VERBATIM)
+        endif()
+    endforeach()
+    if(TARGET DawCam_Standalone)
+        add_dependencies(DawCam_Standalone DawCamEditor)
+        add_custom_command(TARGET DawCam_Standalone POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:DawCamEditor>" "$<TARGET_FILE_DIR:DawCam_Standalone>/"
+            VERBATIM)
+    endif()
+endif()
+
 if(DAWCAM_BUILD_TESTS)
     juce_add_console_app(DawCamTests PRODUCT_NAME "DawCamTests")
-    target_sources(DawCamTests PRIVATE tests/DawCamTests.cpp ${DAWCAM_CORE_SOURCES})
+    target_sources(DawCamTests PRIVATE tests/DawCamTests.cpp ${DAWCAM_CORE_SOURCES} ${DAWCAM_EDIT_SOURCES})
     target_include_directories(DawCamTests PRIVATE Source)
     target_compile_definitions(DawCamTests PRIVATE
         JUCE_WEB_BROWSER=0
@@ -109,6 +173,7 @@ if(DAWCAM_BUILD_TESTS)
         PRIVATE
             juce::juce_audio_formats
             juce::juce_gui_basics
+            juce::juce_dsp
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags

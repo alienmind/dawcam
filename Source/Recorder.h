@@ -16,6 +16,10 @@
 
     A take that is stopping finishes on its own while the next one starts, so a stop followed
     by a quick start keeps both.
+
+    AutoRec takes are debounced: a transport stop ends the take only after it lasted
+    autoRecStopHoldSeconds, so stop and play bursts stay one take, and a take whose transport
+    ran for less than minClipSeconds is dropped even if the hold made the file longer.
 */
 class Recorder : private juce::Thread
 {
@@ -74,6 +78,14 @@ public:
     void setRecordInBackground(bool on) noexcept { recordInBackground.store(on); }
     bool getRecordInBackground() const noexcept  { return recordInBackground.load(); }
 
+    /** Settings: open each finished take in DawCam Editor. Off by default: with AutoRec a window
+        would come up over the DAW after every song. */
+    void setOpenTakesInEditor(bool on) noexcept { openTakesInEditor.store(on); }
+    bool getOpenTakesInEditor() const noexcept  { return openTakesInEditor.load(); }
+
+    /** The last take's MP4 once its audio is in (the mux is done), else an invalid File. Reads the disk. */
+    juce::File getLastFinishedMp4() const;
+
     /** True when takes would go to a folder someone chose: one picked by hand, or the folder
         of the open Live set when following it. False for the built-in default folder.
         Reads Live's log: message or control thread only. */
@@ -81,6 +93,9 @@ public:
 
     /** Shown on the status pill when AutoRec did not record with the window closed. */
     void reportBackgroundRefused();
+
+    /** An error for the status pill from the editor (message thread). */
+    void reportError(const juce::String& message);
 
     void setMp4AudioCodec(Muxer::AudioCodec c) noexcept { mp4AudioCodec.store((int) c); }
     Muxer::AudioCodec getMp4AudioCodec() const noexcept { return (Muxer::AudioCodec) mp4AudioCodec.load(); }
@@ -94,6 +109,10 @@ public:
 
     /** Clips shorter than this are deleted instead of kept. */
     static constexpr double minClipSeconds = 1.0;
+
+    /** An AutoRec take keeps recording this long after the transport stops. Play again within
+        it and the take goes on. The file ends with this much of whatever the bus played. */
+    static constexpr double autoRecStopHoldSeconds = 3.0;
 
     struct Status
     {
@@ -121,6 +140,7 @@ private:
         bool automatic = false;
         juce::int64 startTicks = 0;
         juce::int64 stopTicks = 0;
+        juce::int64 lastWantedTicks = 0;   // AutoRec: the last time the transport asked for the take
         juce::uint32 stopSeq = 0;
         std::shared_ptr<AudioTake> audio;
         std::shared_ptr<VideoTake> video;
@@ -136,6 +156,7 @@ private:
 
     void run() override;
     bool wantRecording(bool& automatic) const;
+    bool canHoldAutoTake() const noexcept;
     void startTake(bool automatic);
     void stopTake();
     void serviceFinishing();
@@ -148,7 +169,7 @@ private:
     VideoCapture* video;
 
     std::atomic<bool> manual { false }, autoRec { true }, editorOpen { false };
-    std::atomic<bool> recordInBackground { false }, backgroundActive { false };
+    std::atomic<bool> recordInBackground { false }, backgroundActive { false }, openTakesInEditor { false };
     std::atomic<bool> followLiveSet { true }, hostIsLive { false };
     std::atomic<bool> saveMp4 { true }, keepLosslessAudio { false };
     std::atomic<int> mp4AudioCodec { (int) Muxer::AudioCodec::aac };
@@ -162,6 +183,7 @@ private:
     std::unique_ptr<Take> active;
     std::vector<std::unique_ptr<Take>> finishing;
     int nextTakeId = 1;
+    juce::int64 autoStopSince = 0;   // when the transport stopped asking for the AutoRec take, 0 if it asks
     int activeFormatEpoch = 0;
     juce::File lastBase;
     juce::String startFailure;   // why the last start failed, so it is not retried every 10 ms
