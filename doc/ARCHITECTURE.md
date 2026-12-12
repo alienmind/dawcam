@@ -52,9 +52,9 @@ tests/DawCamTests.cpp     runs the capture code without a host
 | Thread | Owner | Does |
 |---|---|---|
 | Host audio thread | host | `processBlock`: reads the play head, pushes the block to `AudioCapture` |
-| DawCam audio writer | `AudioCapture` | polls the FIFOs every 5 ms, writes WAV files |
-| DawCam camera | `VideoCapture` | Media Foundation: reads frames, makes the preview, writes MP4 |
-| DawCam control | `Recorder` | polls inputs every 10 ms, starts, stops and finishes takes |
+| DAWCam audio writer | `AudioCapture` | polls the FIFOs every 5 ms, writes WAV files |
+| DAWCam camera | `VideoCapture` | Media Foundation: reads frames, makes the preview, writes MP4 |
+| DAWCam control | `Recorder` | polls inputs every 10 ms, starts, stops and finishes takes |
 | Message thread | host | editor; reads published state, posts requests |
 
 ## Audio path
@@ -174,6 +174,13 @@ for A/V sync within 0.1 ms and, for ALAC, bit-exact audio. Also:
 
 ## Release
 
-`.github/workflows/release.yml` runs on a pushed tag `v*`: it builds the VST3, the experimental
-AAX (unsigned) and the tests on `windows-latest`, runs the tests with `--no-video` (a failure
-does not block the release), zips both plugins and creates the GitHub release.
+`.github/workflows/release.yml` runs on a pushed tag `v*`, or by hand (then it only uploads
+the zips as workflow artifacts). The `windows` job builds the VST3, the experimental AAX
+(unsigned) and the tests on `windows-latest`. The `macos` job builds universal (arm64 and
+x86_64) VST3, AU, Standalone, experimental AAX and the tests on `macos-latest` with the Xcode
+generator, ad-hoc signs the bundles and zips them with `ditto` so bundles survive. Both run
+the tests with `--no-video` (a failure does not block the release). On a tag, the `release`
+job waits for both, downloads all zips and creates one GitHub release.
+
+On macOS `VideoCapture` and `Muxer` are stubs: the editor shows "no video on this platform",
+every video take closes at once with that error, and the take keeps only its WAV.
