@@ -6,7 +6,8 @@
 #include "VideoCapture.h"
 
 class DawCamAudioProcessor : public juce::AudioProcessor,
-                              private juce::AudioProcessorValueTreeState::Listener
+                              private juce::AudioProcessorValueTreeState::Listener,
+                              private juce::Timer
 {
 public:
     DawCamAudioProcessor();
@@ -45,7 +46,8 @@ public:
     VideoCapture::Quality getVideoQuality() const { return videoQuality; }
 
     /** Called by the editor's constructor and destructor. The camera is only open, and
-        recording only possible, while the editor is on screen. */
+        recording only possible, while the editor is on screen, except for AutoRec with
+        Settings > "AutoRec with the window closed" (see timerCallback). */
     void editorOpened();
     void editorClosed();
 
@@ -63,10 +65,17 @@ public:
 
 private:
     void parameterChanged(const juce::String& parameterID, float newValue) override;
+    void timerCallback() override;
+    void stopBackground();
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     juce::String selectedCamera;  // message thread
     bool editorIsOpen = false;    // message thread
+
+    // Background AutoRec, message thread only.
+    bool backgroundOn = false;          // the camera was opened for AutoRec with the editor closed
+    bool backgroundRefused = false;     // no chosen folder for this transport run: asked once
+    juce::uint32 backgroundIdleSince = 0;
     VideoCapture::Quality videoQuality = VideoCapture::Quality::high;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DawCamAudioProcessor)

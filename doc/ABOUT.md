@@ -15,11 +15,12 @@ each take is saved as one MP4 with video and audio, already in sync.
 ## What it does
 
 - Passes the audio through untouched, with zero added latency.
-- Records the webcam as H.264 (up to 1920x1080) and adds the audio through the plugin to the
+- Records the webcam as H.264 (up to 3840x2160) and adds the audio through the plugin to the
   same MP4, aligned to the measured start offset (checked within 0.1 ms in automated tests).
 - AutoRec follows the transport: Play (default) or Live's Arrangement Record. Rec works by hand.
 - In Ableton Live, takes go next to the open set, in `<set folder>\DawCam`.
-- Nothing records in the background: the camera is only on while the plugin window is open.
+- By default nothing records in the background: the camera is only on while the plugin window
+  is open. An opt-in setting lets AutoRec record with the window closed.
 
 ## Settings
 

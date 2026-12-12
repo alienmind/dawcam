@@ -12,8 +12,9 @@
 - **Capture engine with GPU frames.** An `IMFSourceReader` with system memory frames crashed
   Windows on an Intel Lunar Lake built-in camera (FACTS). One stream of frames feeds both the
   preview and the encoder, so they never fight over the camera.
-- **Camera only while the editor is open.** Nothing records in the background. Closing the
-  window ends the take and releases the camera.
+- **Camera only while the editor is open.** By default nothing records in the background.
+  Closing the window ends the take and releases the camera. The opt-in exception is background
+  AutoRec, below.
 - **Record separately, mux after.** Audio goes to a WAV and video to `<base>_video.mp4` on their
   own threads. After the take a worker builds the final MP4 aligned by the measured offset.
   The WAV is the lossless master and the fallback when the mux fails.
@@ -90,13 +91,26 @@ active MP4 (the file is kept), fails queued takes with "camera closed", releases
 shuts down Media Foundation and joins the thread, and Rec is reset. A restored state only
 remembers the camera name. `startRecording` while closed fails the take at once.
 
+Background AutoRec (Settings > "AutoRec with the window closed", state `recordInBackground`,
+off by default). The processor runs a 50 ms `juce::Timer` on the message thread. With the
+editor closed, when `Recorder::autoRecWantsTake()` turns true it checks
+`Recorder::hasChosenFolder()` once (a folder chosen by hand, or the folder of a saved Live set
+read from Live's log; not the built-in default). If there is one it calls
+`VideoCapture::open()` and then `Recorder::setBackgroundActive(true)`, so the take is queued
+on a camera that accepts it; the video starts once the camera delivers, about a second later,
+and the mux aligns it with the measured offset. If not, the status pill says so and nothing
+records. 3 s after the take ends with no new one, the timer calls `VideoCapture::close()`.
+Closing the editor during an AutoRec take keeps the camera and the take when the setting allows
+it. Opening the editor during a background take keeps the camera open instead of reopening it.
+Rec never records with the editor closed.
+
 The camera thread enumerates devices with `MFEnumDeviceSources`. Every camera is listed.
 
 It activates the chosen camera and hands it to an `IMFCaptureEngine` with a D3D11 device
 manager (`MF_CAPTURE_ENGINE_D3D_MANAGER`), so frames stay on the GPU as in the Camera app,
 Chrome and Teams. If no D3D11 device can be made, the engine runs with system memory frames.
 On the stream the driver marks for preview it picks the type with the largest size up to
-1920x1080, preferring 24 fps or more, then NV12, YUY2, MJPG, and asks the preview sink for
+3840x2160, preferring 24 fps or more, then NV12, YUY2, MJPG, and asks the preview sink for
 NV12 at that size and rate.
 
 The engine calls `OnSample` and `OnEvent` on Media Foundation's threads. They only push into
@@ -108,9 +122,10 @@ engine error event ends the take and closes the camera with "Camera stopped (0x.
 Each frame:
 
 - If the editor is open, it is turned into a preview of at most 640 pixels wide (BT.601).
-  `IMF2DBuffer2::Lock2DSize` gives the real pitch and copies a GPU texture to memory.
+  `IMF2DBuffer2::Lock2DSize` gives the real pitch and copies a GPU texture to memory. Above
+  1920x1080 only one frame every 100 ms is read back: a 4K NV12 frame is about 12 MB.
 - If a take is active, its timestamp is rebased to zero and it goes to an `IMFSinkWriter`
-  (H.264 High profile, bitrate from the quality setting, 2 to 50 Mbit/s). The writer tries
+  (H.264 High profile, bitrate from the quality setting, 2 to 100 Mbit/s). The writer tries
   hardware encoders first, given the same D3D11 device so they read the textures directly, and
   falls back to software.
 

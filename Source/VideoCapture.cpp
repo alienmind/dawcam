@@ -24,11 +24,17 @@ using Microsoft::WRL::ComPtr;
 namespace
 {
     constexpr int previewMaxWidth = 640;
-    constexpr UINT32 maxCaptureWidth = 1920;
-    constexpr UINT32 maxCaptureHeight = 1080;
+    constexpr UINT32 maxCaptureWidth = 3840;
+    constexpr UINT32 maxCaptureHeight = 2160;
+
+    // Above 1080p the preview reads a frame back from the GPU at most this often. A 4K NV12
+    // frame is about 12 MB; reading every one would cost CPU inside the DAW.
+    constexpr UINT64 previewPixelsFullRate = 1920 * 1080;
+    constexpr juce::uint32 previewIntervalAboveFullRateMs = 100;
 
     // H.264 bits per pixel per frame, indexed by VideoCapture::Quality. At 1080p30 about 6,
-    // 15.5 and 31 Mbit/s. High is already above what a webcam image needs.
+    // 15.5 and 31 Mbit/s; at 2160p30 about 25, 62 and 100 (clamped). High is already above
+    // what a webcam image needs.
     constexpr double bitsPerPixelFor[] = { 0.10, 0.25, 0.50 };
 
     juce::String hr2s(HRESULT hr)
@@ -287,6 +293,7 @@ struct VideoCapture::Impl : public juce::Thread
     ComPtr<IMFMediaType> frameType;   // the NV12 type the preview sink delivers
     bool previewing = false;
     UINT32 width = 0, height = 0, rateNum = 30, rateDen = 1;
+    juce::uint32 lastPreviewMs = 0;
 
     std::shared_ptr<VideoTake> active;
     ComPtr<IMFSinkWriter> writer;
@@ -519,7 +526,7 @@ struct VideoCapture::Impl : public juce::Thread
 
         chosenSubtype = chooseDeviceType(captureSource.Get());
         if (chosenSubtype.isEmpty())
-            return "no NV12, YUY2 or MJPG format up to 1080p";
+            return "no NV12, YUY2 or MJPG format up to 2160p";
 
         // NV12 at the device's size and rate: what the H.264 encoder takes without conversion.
         MFCreateMediaType(&frameType);
@@ -558,7 +565,7 @@ struct VideoCapture::Impl : public juce::Thread
         return {};
     }
 
-    /** Picks the largest size up to 1080p on the stream the driver marks for preview, the
+    /** Picks the largest size up to 2160p on the stream the driver marks for preview, the
         one the Camera app uses, preferring 24 fps or more. Returns the subtype name. */
     juce::String chooseDeviceType(IMFCaptureSource* captureSource)
     {
@@ -733,6 +740,14 @@ struct VideoCapture::Impl : public juce::Thread
         if (width == 0 || height == 0)
             return;
 
+        if ((UINT64) width * height > previewPixelsFullRate)
+        {
+            const auto now = juce::Time::getMillisecondCounter();
+            if (now - lastPreviewMs < previewIntervalAboveFullRateMs)
+                return;
+            lastPreviewMs = now;
+        }
+
         ComPtr<IMFMediaBuffer> buffer;
         if (FAILED(sample->GetBufferByIndex(0, &buffer)))
             return;
@@ -840,7 +855,7 @@ struct VideoCapture::Impl : public juce::Thread
         }
 
         const auto bpp = bitsPerPixelFor[juce::jlimit(0, 2, quality.load())];
-        const auto bitrate = (UINT32) juce::jlimit(2.0e6, 50.0e6, width * (double) height * fps() * bpp);
+        const auto bitrate = (UINT32) juce::jlimit(2.0e6, 100.0e6, width * (double) height * fps() * bpp);
 
         ComPtr<IMFMediaType> outType;
         MFCreateMediaType(&outType);
