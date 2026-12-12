@@ -594,7 +594,6 @@ namespace
                   "abort removes the partial MP4, keeps inputs: " + r.error);
         }
     }
-#endif
 
     void testLiveSetFolder()
     {
@@ -609,6 +608,7 @@ namespace
         check(TakeFiles::liveSetFolderFromLog(tmpl) == juce::File(), "a new set from the template has no folder");
         check(TakeFiles::liveSetFolderFromLog("nothing here") == juce::File(), "no load line, no folder");
     }
+#endif
 
     void testClosedCamera()
     {
@@ -618,7 +618,12 @@ namespace
         check(! video.isOpen(), "not open after construction");
         auto take = std::make_shared<VideoTake>();
         video.startRecording(take);
+       #if JUCE_WINDOWS
         check(take->closed.load() && take->error == "camera closed", "take closed with 'camera closed'");
+       #else
+        // No capture on this platform yet: the take still closes at once, with an error.
+        check(take->closed.load() && take->error.isNotEmpty(), "take closed with: " + take->error);
+       #endif
     }
 
     void testVideo(const juce::File& folder)
@@ -774,7 +779,10 @@ int main(int argc, char* argv[])
     videoFolder.createDirectory();
     std::cout << "Output: " << root.getFullPathName() << std::endl;
 
+   #if JUCE_WINDOWS
+    // The sample log holds Windows paths, which are not absolute paths elsewhere.
     testLiveSetFolder();
+   #endif
     testClosedCamera();
     testAudioTakes(audioFolder);
    #if JUCE_WINDOWS

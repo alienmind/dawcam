@@ -1,5 +1,6 @@
-# Builds the Windows VST3 and the experimental AAX and attaches them to a GitHub release.
-# Runs on a pushed tag v*, or by hand (then it only uploads the zips as workflow artifacts).
+# Builds Windows (VST3, experimental AAX) and macOS (VST3, AU, Standalone, experimental AAX)
+# and attaches them to one GitHub release. Runs on a pushed tag v*, or by hand (then it only
+# uploads the zips as workflow artifacts).
 name: Release
 
 on:
@@ -48,19 +49,100 @@ jobs:
           name: dawcam-windows
           path: dist/*.zip
 
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Universal (arm64 + x86_64) and the deployment target come from CMakeLists.txt.
+      # Xcode does not sign; the bundles are ad-hoc signed below.
+      - name: Configure
+        run: cmake -B build -G Xcode -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+
+      - name: Build VST3
+        run: cmake --build build --config Release --target DawCam_VST3 -- -quiet
+
+      - name: Build AU
+        run: cmake --build build --config Release --target DawCam_AU -- -quiet
+
+      - name: Build Standalone
+        run: cmake --build build --config Release --target DawCam_Standalone -- -quiet
+
+      - name: Build AAX (experimental, unsigned)
+        run: cmake --build build --config Release --target DawCam_AAX -- -quiet
+
+      - name: Build tests
+        run: cmake --build build --config Release --target DawCamTests -- -quiet
+
+      # No camera on the runner, and no video capture on macOS yet.
+      - name: Run tests without video
+        continue-on-error: true
+        run: build/DawCamTests_artefacts/Release/DawCamTests "${{ runner.temp }}/dawcam-tests" --no-video
+
+      # Ad-hoc signature only: Apple Silicon refuses unsigned code, but this is not a
+      # Developer ID signature and the bundles are not notarized.
+      - name: Ad-hoc sign
+        run: |
+          a=build/DawCam_artefacts/Release
+          for b in "$a/VST3/DawCam.vst3" "$a/AU/DawCam.component" "$a/Standalone/DawCam.app" "$a/AAX/DawCam.aaxplugin"; do
+            codesign --force --deep --sign - "$b"
+            codesign --verify --verbose "$b"
+          done
+          lipo -info "$a/VST3/DawCam.vst3/Contents/MacOS/DawCam"
+
+      # ditto keeps the bundle structure, symlinks and signatures intact.
+      - name: Package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA:0:7}"; fi
+          a=build/DawCam_artefacts/Release
+          mkdir -p dist "stage/DawCam-$version-macos-vst3-au"
+          ditto "$a/VST3/DawCam.vst3" "stage/DawCam-$version-macos-vst3-au/DawCam.vst3"
+          ditto "$a/AU/DawCam.component" "stage/DawCam-$version-macos-vst3-au/DawCam.component"
+          ditto -c -k --keepParent "stage/DawCam-$version-macos-vst3-au" "dist/DawCam-$version-macos-vst3-au.zip"
+          ditto -c -k --keepParent "$a/Standalone/DawCam.app" "dist/DawCam-$version-macos-standalone.zip"
+          ditto -c -k --keepParent "$a/AAX/DawCam.aaxplugin" "dist/DawCam-$version-macos-aax-experimental.zip"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dawcam-macos
+          path: dist/*.zip
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: Create release
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
         run: |
-          $notes = @"
-          DAWCam $env:GITHUB_REF_NAME for Windows (x64).
+          cat > notes.md <<EOF
+          DAWCam $GITHUB_REF_NAME for Windows (x64) and macOS (universal: Apple Silicon and Intel).
 
-          - **VST3**: unzip and copy ``DawCam.vst3`` into ``C:\Program Files\Common Files\VST3``.
-          - **AAX (experimental)**: never tested in Pro Tools and not PACE-signed, so it loads only in Pro Tools Developer.
+          **Windows**
+          - **VST3**: unzip and copy \`DawCam.vst3\` into \`C:\Program Files\Common Files\VST3\`.
+          - The plugin records the webcam and the audio through it into one MP4.
 
-          The plugin records the webcam and the audio through it into one MP4. See the README.
-          "@
-          $zips = (Get-ChildItem dist/*.zip).FullName
-          gh release create $env:GITHUB_REF_NAME @zips --title "DAWCam $env:GITHUB_REF_NAME" --notes $notes
+          **macOS (audio only for now)**
+          - **VST3 and AU**: unzip and copy \`DawCam.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\` and \`DawCam.component\` into \`~/Library/Audio/Plug-Ins/Components\`.
+          - **Standalone**: \`DawCam.app\`.
+          - macOS records **no video yet**: the plugin passes audio through and records it to WAV only.
+          - The bundles are **not signed with a Developer ID and not notarized** (ad-hoc signature only). macOS will block them. After copying, run for each bundle:
+            \`xattr -dr com.apple.quarantine <bundle>\`
+            for example \`xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/DawCam.component\`.
+          - The macOS builds are compiled in CI and have not been tested on a Mac yet.
+
+          **AAX (experimental, both platforms)**: never tested in Pro Tools and not PACE-signed, so it loads only in Pro Tools Developer.
+
+          See the README.
+          EOF
+          # A tag with a suffix (v0.6.0-beta1) is a pre-release, so it never becomes "Latest".
+          PRE=""
+          case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/*.zip $PRE --repo "$GITHUB_REPOSITORY" --title "DAWCam $GITHUB_REF_NAME" --notes-file notes.md

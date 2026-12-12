@@ -10,8 +10,9 @@ take is saved as one MP4:
 dawcam_YYYYMMDD_HHMMSS.mp4   video (H.264, up to 1920x1080) with the audio (AAC or lossless ALAC)
 ```
 
-VST3 on Windows. AAX is experimental. macOS is planned. Tested in Ableton Live 12 with a USB
-webcam and a built-in laptop camera.
+VST3 on Windows. AAX is experimental. Tested in Ableton Live 12 with a USB webcam and a
+built-in laptop camera. macOS builds (VST3, AU, Standalone) exist but record audio only, no
+video yet, and have not been tested on a Mac.
 
 DAWCam is the successor of [m4l-livecam](https://github.com/alienmind/m4l-livecam), which
 records video only.
@@ -20,6 +21,13 @@ records video only.
 
 Get the latest build from the [Releases](https://github.com/alienmind/dawcam/releases) page
 and unzip `DawCam.vst3` into `C:\Program Files\Common Files\VST3`.
+
+macOS (universal, Apple Silicon and Intel): copy `DawCam.vst3` into
+`~/Library/Audio/Plug-Ins/VST3` and `DawCam.component` into
+`~/Library/Audio/Plug-Ins/Components`. The bundles are not signed with a Developer ID or
+notarized, so macOS blocks them until you run
+`xattr -dr com.apple.quarantine <bundle>` on each one. On macOS DAWCam records the audio to
+WAV only: there is no video capture there yet.
 
 The AAX zip is experimental: it has never run in Pro Tools and is not PACE-signed, so only
 Pro Tools Developer can load it.
@@ -51,7 +59,8 @@ shorter than 1 second are deleted.
 
 - **The plugin window must stay open to record.** The camera opens with the window and is
   released when it closes. Nothing records in the background.
-- Windows only. On other platforms it builds but records no video.
+- Video on Windows only. The macOS build records audio (WAV) only, is unsigned, and was
+  only compiled in CI, never run on a Mac.
 - Sync is measured, not sample accurate: in tests the video started -65 to +100 ms from the
   audio, and the MP4 is aligned with that measured offset.
 - One DAWCam instance per camera.
@@ -71,6 +80,9 @@ cmake --build build --config Release --target DawCamTests
 
 The first configure clones JUCE 8.0.4. Plugins land in `build\DawCam_artefacts\Release\`.
 They are not installed unless you configure with `-DDAWCAM_COPY_AFTER_BUILD=ON`.
+
+On macOS (Xcode, CMake 3.22 or later) configure with `cmake -B build -G Xcode` and also build
+`DawCam_AU`. The binaries are universal (arm64 and x86_64) for macOS 10.13 and later.
 
 `DawCamTests.exe [folder] [--no-video]` runs the capture code without a host. Pushing a tag
 `v*` builds a GitHub release.

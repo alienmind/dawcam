@@ -1095,7 +1095,11 @@ void VideoCapture::stopRecording(std::shared_ptr<VideoTake> take)
 #else
 
 //==============================================================================
-// Other platforms: no capture yet. Every take closes at once with an error.
+// Other platforms (macOS for now): no capture yet. The editor shows getError() where the
+// preview would be, and every take closes at once with an error, so the take's .log and the
+// status pill say the take has no video. The WAV is still recorded.
+static const char* const noVideoHere = "No video on this platform yet: DAWCam records audio only (WAV)";
+
 struct VideoCapture::Impl {};
 
 VideoCapture::VideoCapture() : impl(std::make_unique<Impl>()) {}
@@ -1109,13 +1113,13 @@ void VideoCapture::close() {}
 bool VideoCapture::isOpen() const { return false; }
 juce::String VideoCapture::getOpenDeviceName() const { return {}; }
 juce::String VideoCapture::getFormatDescription() const { return {}; }
-juce::String VideoCapture::getError() const { return "Video capture is only implemented on Windows"; }
+juce::String VideoCapture::getError() const { return noVideoHere; }
 void VideoCapture::setPreviewWanted(bool) noexcept {}
 juce::Image VideoCapture::getPreview(int& serial) const { serial = 0; return {}; }
 
 void VideoCapture::startRecording(std::shared_ptr<VideoTake> take)
 {
-    take->error = "video capture is only implemented on Windows";
+    take->error = noVideoHere;
     take->closed.store(true);
 }
 
