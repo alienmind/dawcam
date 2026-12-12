@@ -1,0 +1,66 @@
+# Builds the Windows VST3 and the experimental AAX and attaches them to a GitHub release.
+# Runs on a pushed tag v*, or by hand (then it only uploads the zips as workflow artifacts).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -A x64
+
+      - name: Build VST3
+        run: cmake --build build --config Release --target LiveCam_VST3
+
+      - name: Build AAX (experimental, unsigned)
+        run: cmake --build build --config Release --target LiveCam_AAX
+
+      - name: Build tests
+        run: cmake --build build --config Release --target LiveCamTests
+
+      # No camera on the runner. Media Foundation may also be missing there, so a failure is
+      # reported but does not block the release.
+      - name: Run tests without video
+        continue-on-error: true
+        run: build/LiveCamTests_artefacts/Release/LiveCamTests.exe "${{ runner.temp }}/livecam-tests" --no-video
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path build/LiveCam_artefacts/Release/VST3/LiveCam.vst3 -DestinationPath "dist/LiveCam-$version-windows-vst3.zip"
+          Compress-Archive -Path build/LiveCam_artefacts/Release/AAX/LiveCam.aaxplugin -DestinationPath "dist/LiveCam-$version-windows-aax-experimental.zip"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: livecam-windows
+          path: dist/*.zip
+
+      - name: Create release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $notes = @"
+          LiveCam $env:GITHUB_REF_NAME for Windows (x64).
+
+          - **VST3**: unzip and copy ``LiveCam.vst3`` into ``C:\Program Files\Common Files\VST3``.
+          - **AAX (experimental)**: never tested in Pro Tools and not PACE-signed, so it loads only in Pro Tools Developer.
+
+          The plugin records the webcam and the audio through it into one MP4. See the README.
+          "@
+          $zips = (Get-ChildItem dist/*.zip).FullName
+          gh release create $env:GITHUB_REF_NAME @zips --title "LiveCam $env:GITHUB_REF_NAME" --notes $notes

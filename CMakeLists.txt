@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LiveCam VERSION 2.0.0 LANGUAGES CXX)
+project(LiveCam VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,7 +23,10 @@ juce_add_plugin(LiveCam
     COMPANY_NAME "AlienMind"
     PLUGIN_MANUFACTURER_CODE Jlpz
     PLUGIN_CODE Lcam
-    FORMATS VST3 Standalone
+    # AAX is EXPERIMENTAL: built with the AAX SDK bundled in JUCE 8, never tested in Pro Tools.
+    # Release Pro Tools only loads PACE-signed AAX plugins; this build is unsigned, so it loads
+    # only in Pro Tools Developer.
+    FORMATS VST3 AAX Standalone
     PRODUCT_NAME "LiveCam"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -36,6 +39,7 @@ juce_add_plugin(LiveCam
     CAMERA_PERMISSION_TEXT "LiveCam shows and records your webcam."
     COPY_PLUGIN_AFTER_BUILD ${LIVECAM_COPY_AFTER_BUILD}
     VST3_CATEGORIES "Fx"
+    AAX_CATEGORY Effect
 )
 
 # Shared by the plugin and the test app. Nothing here depends on AudioProcessor.
@@ -61,8 +65,12 @@ target_compile_definitions(LiveCam PUBLIC
     LIVECAM_VERSION="${PROJECT_VERSION}"
 )
 
+# The About panel's logo: a 640 px copy of doc/logo.jpg, small enough to embed.
+juce_add_binary_data(LiveCamData SOURCES resources/about_logo.jpg)
+
 target_link_libraries(LiveCam
     PRIVATE
+        LiveCamData
         juce::juce_audio_utils
         juce::juce_audio_formats
     PUBLIC
@@ -71,9 +79,10 @@ target_link_libraries(LiveCam
         juce::juce_recommended_warning_flags
 )
 
-# Media Foundation: camera capture (source reader) and H.264 MP4 encoding (sink writer).
+# Media Foundation: camera capture (capture engine, frames on a D3D11 device) and H.264 MP4
+# encoding (sink writer).
 if(WIN32)
-    target_link_libraries(LiveCam PRIVATE mfplat mf mfreadwrite mfuuid ole32)
+    target_link_libraries(LiveCam PRIVATE mfplat mf mfreadwrite mfuuid ole32 d3d11)
 endif()
 
 if(LIVECAM_BUILD_TESTS)
@@ -94,6 +103,6 @@ if(LIVECAM_BUILD_TESTS)
             juce::juce_recommended_warning_flags
     )
     if(WIN32)
-        target_link_libraries(LiveCamTests PRIVATE mfplat mf mfreadwrite mfuuid ole32)
+        target_link_libraries(LiveCamTests PRIVATE mfplat mf mfreadwrite mfuuid ole32 d3d11)
     endif()
 endif()

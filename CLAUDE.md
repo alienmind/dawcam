@@ -35,12 +35,17 @@ file is only the house rules, the things not derivable from the code.
 5. **Never invent a JUCE API name or behaviour.** Read the pinned source in
    `build/_deps/juce-src/modules/`. The same goes for Media Foundation: check the SDK headers.
 6. **Fail visibly.** An error the user needs goes to the editor's status pill or the take's
-   `.txt`. `DBG` output does not exist in a Release build.
+   `.log`. `DBG` output does not exist in a Release build.
 7. **Do not install the plugin unasked.** `LIVECAM_COPY_AFTER_BUILD` is OFF by default. Do not
    launch Live or the Standalone on the maintainer's machine without asking: the Standalone can
    take the audio interface and the webcam that Live needs.
 
 ## Facts that look like bugs
+
+- Capture uses `IMFCaptureEngine` with GPU frames. Do not go back to an `IMFSourceReader`
+  with system memory frames: on the built-in Intel Lunar Lake camera that crashed Windows and
+  corrupted the disk (FACTS). Any change to how the camera is opened needs the maintainer's
+  test before it ships.
 
 - JUCE's `CameraDevice` is not used. On Windows it records WMV through DirectShow at a fixed
   894,960 bit/s. See `doc/FACTS.md`.
@@ -49,7 +54,7 @@ file is only the house rules, the things not derivable from the code.
 - The Standalone has no play head, so AutoRec never fires there. Use Rec. It also mutes its
   input by default (Options > Audio/MIDI Settings), so the WAV is silent.
 - The first take after loading starts its video later than its audio (about 0.5 s measured)
-  because the H.264 encoder starts with it. The offset is in the `.txt`.
+  because the H.264 encoder starts with it. The offset is in the `.log`.
 - The H.264 file can hold more frames than the camera delivered (see FACTS). Timestamps are
   right, so players show it correctly.
 
@@ -59,8 +64,11 @@ file is only the house rules, the things not derivable from the code.
 cmake -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release --target LiveCam_Standalone
 cmake --build build --config Release --target LiveCam_VST3
+cmake --build build --config Release --target LiveCam_AAX         # experimental, unsigned
 cmake --build build --config Release --target LiveCamTests
 ```
+
+AAX is experimental: never run in Pro Tools, not PACE-signed. Say so wherever it is mentioned.
 
 `LiveCamTests.exe` exercises the take logic and the camera without a host. It opens the
 webcam, so ask before running it while Live is open.
