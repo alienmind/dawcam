@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "BinaryData.h"
 
 namespace
 {
@@ -50,6 +51,30 @@ namespace
         g.fillPath(heads);
     }
 
+    void paintGear(juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        const auto c = r.getCentre();
+        const auto outer = r.getWidth() * 0.5f, inner = outer * 0.68f;
+        juce::Path teeth;
+        for (int i = 0; i < 8; ++i)
+        {
+            // Add a tooth at the top, then turn everything by 1/8.
+            teeth.addRectangle(-outer * 0.16f, -outer, outer * 0.32f, outer - inner + 1.0f);
+            teeth.applyTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::twoPi / 8.0f));
+        }
+        teeth.applyTransform(juce::AffineTransform::translation(c.x, c.y));
+        g.fillPath(teeth);
+        g.drawEllipse(juce::Rectangle<float>(inner * 2.0f, inner * 2.0f).withCentre(c), 1.4f);
+        g.drawEllipse(juce::Rectangle<float>(inner * 0.8f, inner * 0.8f).withCentre(c), 1.4f);
+    }
+
+    void paintHelp(juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        g.drawEllipse(r.reduced(0.7f), 1.4f);
+        g.setFont(uiFont(r.getHeight() * 0.75f, true));
+        g.drawText("?", r, juce::Justification::centred);
+    }
+
     void paintClose(juce::Graphics& g, juce::Rectangle<float> r)
     {
         r = r.reduced(r.getWidth() * 0.2f);
@@ -97,7 +122,8 @@ void RecButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
 
 //==============================================================================
 AboutPanel::AboutPanel()
-    : closeButton("Close", paintClose)
+    : logo(juce::ImageCache::getFromMemory(BinaryData::about_logo_jpg, BinaryData::about_logo_jpgSize)),
+      closeButton("Close", paintClose)
 {
     link.setFont(uiFont(12.0f), false);
     link.setColour(juce::HyperlinkButton::textColourId, juce::Colours::white.withAlpha(0.7f));
@@ -112,32 +138,143 @@ void AboutPanel::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colours::black.withAlpha(0.94f));
 
-    auto area = getLocalBounds().withSizeKeepingCentre(getWidth(), 150);
+    if (logo.isValid())
+        g.drawImage(logo, logoArea.toFloat(), juce::RectanglePlacement::centred);
+
+    auto area = textArea;
 
     g.setColour(juce::Colours::white);
     g.setFont(uiFont(18.0f, true));
     g.drawText("LiveCam", area.removeFromTop(24), juce::Justification::centred);
 
-    g.setColour(juce::Colours::white.withAlpha(0.4f));
-    g.setFont(uiFont(10.0f, true));
-    g.drawText("VST3", area.removeFromTop(16), juce::Justification::centred);
+    g.setColour(juce::Colours::white.withAlpha(0.7f));
+    g.setFont(uiFont(12.0f));
+    g.drawText("by AlienMind", area.removeFromTop(18), juce::Justification::centred);
 
-    area.removeFromTop(8);
+    area.removeFromTop(6);
     g.setColour(juce::Colours::white.withAlpha(0.12f));
     g.fillRect(area.removeFromTop(1).withSizeKeepingCentre(40, 1));
 
-    area.removeFromTop(36);  // link
+    area.removeFromTop(30);  // link
     g.setColour(juce::Colours::white.withAlpha(0.45f));
     g.setFont(uiFont(11.0f));
-    g.drawText("v" LIVECAM_VERSION " - (c) AlienMind", area.removeFromTop(16), juce::Justification::centred);
-    g.drawText("Video: MP4 (H.264)   Audio: WAV (32-bit float)", area.removeFromTop(16), juce::Justification::centred);
+    g.drawText("v" LIVECAM_VERSION " - (c) 2026 AlienMind", area.removeFromTop(16), juce::Justification::centred);
+    g.drawText("VST3, AAX (experimental)   MP4 (H.264 + AAC or ALAC), WAV", area.removeFromTop(16), juce::Justification::centred);
 }
 
 void AboutPanel::resized()
 {
     closeButton.setBounds(getWidth() - 30, 8, 22, 22);
-    const auto top = getHeight() / 2 - 75 + 24 + 16 + 8 + 1 + 6;
-    link.setBounds(getLocalBounds().withSizeKeepingCentre(200, 24).withY(top));
+
+    // Text block: title 24, author 18, gap 6, rule 1, link 30, two lines of 16.
+    constexpr int textHeight = 24 + 18 + 6 + 1 + 30 + 16 + 16;
+    const auto logoHeight = juce::jlimit(0, 360, juce::jmin(getHeight() - textHeight - 40,
+                                                            (getWidth() - 40) * 360 / 640));
+    auto area = getLocalBounds().withSizeKeepingCentre(getWidth(), logoHeight + 10 + textHeight);
+    logoArea = area.removeFromTop(logoHeight).withSizeKeepingCentre(logoHeight * 640 / 360, logoHeight);
+    area.removeFromTop(10);
+    textArea = area;
+
+    const auto linkTop = textArea.getY() + 24 + 18 + 6 + 1 + 3;
+    link.setBounds(textArea.withSizeKeepingCentre(240, 24).withY(linkTop));
+}
+
+//==============================================================================
+SettingsPanel::SettingsPanel(LiveCamAudioProcessor& p)
+    : processor(p), closeButton("Close", paintClose)
+{
+    saveMp4.setTooltip("On: the camera records and each take ends as one MP4 with video and audio.\n"
+                       "Off: audio only, saved as a WAV.");
+    keepLossless.setTooltip("Also keep the WAV (the lossless 32-bit float original, for a final mix) and a "
+                            ".log (formats, the measured A/V offset, errors) next to the MP4.\n"
+                            "Off: both are deleted once the MP4 is built. They are kept anyway when the MP4 "
+                            "is off or its audio could not be added.");
+    for (auto* t : { &saveMp4, &keepLossless })
+    {
+        t->setColour(juce::ToggleButton::textColourId, juce::Colours::white.withAlpha(0.9f));
+        t->setColour(juce::ToggleButton::tickColourId, juce::Colours::white);
+        t->setColour(juce::ToggleButton::tickDisabledColourId, juce::Colours::white.withAlpha(0.5f));
+        t->onClick = [this] { apply(); };
+        addAndMakeVisible(t);
+    }
+
+    quality.addItem("Standard (about 6 Mbit/s at 1080p30)", 1);
+    quality.addItem("High (about 15 Mbit/s)", 2);
+    quality.addItem("Max (about 31 Mbit/s)", 3);
+    quality.setTooltip("H.264 bitrate of the video. High is already above what a webcam image needs.");
+
+    mp4Audio.addItem("AAC 192 kbit/s (plays everywhere)", 1);
+    mp4Audio.addItem("Lossless (ALAC, 24-bit)", 2);
+    mp4Audio.setTooltip("AAC is compressed and plays everywhere, but needs 44.1 or 48 kHz.\n"
+                        "ALAC is lossless and takes any sample rate; fewer players and editors accept it.");
+
+    for (auto* box : { &quality, &mp4Audio })
+    {
+        box->setColour(juce::ComboBox::backgroundColourId, overlayFill);
+        box->setColour(juce::ComboBox::outlineColourId, juce::Colours::white.withAlpha(0.2f));
+        box->setColour(juce::ComboBox::textColourId, juce::Colours::white);
+        box->setColour(juce::ComboBox::arrowColourId, juce::Colours::white.withAlpha(0.7f));
+        box->onChange = [this] { apply(); };
+        addAndMakeVisible(box);
+    }
+
+    for (auto* l : { &qualityLabel, &audioLabel })
+    {
+        l->setFont(uiFont(12.0f));
+        l->setColour(juce::Label::textColourId, juce::Colours::white.withAlpha(0.8f));
+        addAndMakeVisible(l);
+    }
+
+    closeButton.setTooltip("Close");
+    closeButton.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible(closeButton);
+}
+
+void SettingsPanel::paint(juce::Graphics& g)
+{
+    g.fillAll(juce::Colours::black.withAlpha(0.94f));
+    g.setColour(juce::Colours::white);
+    g.setFont(uiFont(15.0f, true));
+    g.drawText("Settings", getLocalBounds().reduced(16, 0).withHeight(40), juce::Justification::centredLeft);
+
+}
+
+void SettingsPanel::resized()
+{
+    closeButton.setBounds(getWidth() - 30, 8, 22, 22);
+    const auto w = juce::jmin(360, getWidth() - 32);
+    saveMp4.setBounds(16, 42, w, 24);
+    keepLossless.setBounds(16, 68, w, 24);
+
+    qualityLabel.setBounds(16, 104, 100, 24);
+    quality.setBounds(116, 104, w - 100, 24);
+    audioLabel.setBounds(16, 134, 100, 24);
+    mp4Audio.setBounds(116, 134, w - 100, 24);
+}
+
+void SettingsPanel::refresh()
+{
+    const auto mp4 = processor.recorder.getSaveMp4();
+    saveMp4.setToggleState(mp4, juce::dontSendNotification);
+    keepLossless.setToggleState(processor.recorder.getKeepLosslessAudio() || ! mp4, juce::dontSendNotification);
+    quality.setSelectedId((int) processor.getVideoQuality() + 1, juce::dontSendNotification);
+    mp4Audio.setSelectedId(processor.recorder.getMp4AudioCodec() == Muxer::AudioCodec::alac ? 2 : 1, juce::dontSendNotification);
+
+    // Without the MP4 the WAV is the only copy, and the MP4 options do not apply.
+    keepLossless.setEnabled(mp4);
+    quality.setEnabled(mp4);
+    mp4Audio.setEnabled(mp4);
+}
+
+void SettingsPanel::apply()
+{
+    const auto mp4 = saveMp4.getToggleState();
+    processor.recorder.setSaveMp4(mp4);
+    if (mp4)
+        processor.recorder.setKeepLosslessAudio(keepLossless.getToggleState());
+    processor.setVideoQuality((VideoCapture::Quality) juce::jlimit(0, 2, quality.getSelectedId() - 1));
+    processor.recorder.setMp4AudioCodec(mp4Audio.getSelectedId() == 2 ? Muxer::AudioCodec::alac : Muxer::AudioCodec::aac);
+    refresh();
 }
 
 //==============================================================================
@@ -145,7 +282,10 @@ LiveCamAudioProcessorEditor::LiveCamAudioProcessorEditor(LiveCamAudioProcessor& 
     : AudioProcessorEditor(&p),
       processor(p),
       switchButton("Switch camera", paintSwitch),
-      folderButton("Output folder", paintFolder)
+      folderButton("Output folder", paintFolder),
+      settingsButton("Settings", paintGear),
+      aboutButton("About", paintHelp),
+      settings(p)
 {
     cameraLabel.setFont(uiFont(11.0f));
     cameraLabel.setJustificationType(juce::Justification::centredRight);
@@ -185,6 +325,21 @@ LiveCamAudioProcessorEditor::LiveCamAudioProcessorEditor(LiveCamAudioProcessor& 
         processor.parameters, LiveCamAudioProcessor::autoRecId, autoRecToggle);
     followAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         processor.parameters, LiveCamAudioProcessor::followId, followBox);
+
+    settingsButton.setTooltip("Settings");
+    settingsButton.onClick = [this]
+    {
+        settings.refresh();
+        settings.setVisible(true);
+    };
+    addAndMakeVisible(settingsButton);
+
+    aboutButton.setTooltip("About LiveCam");
+    aboutButton.onClick = [this] { about.setVisible(true); };
+    addAndMakeVisible(aboutButton);
+
+    settings.onClose = [this] { settings.setVisible(false); };
+    addChildComponent(settings);
 
     about.onClose = [this] { about.setVisible(false); };
     addChildComponent(about);
@@ -339,7 +494,7 @@ void LiveCamAudioProcessorEditor::paint(juce::Graphics& g)
 
 void LiveCamAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
 {
-    if (status.recording && ! about.isVisible())
+    if (status.recording && ! about.isVisible() && ! settings.isVisible())
     {
         g.setColour(recRed);
         g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 6.0f, 2.0f);
@@ -352,6 +507,10 @@ void LiveCamAudioProcessorEditor::resized()
 
     auto top = bounds.removeFromTop(30).reduced(10, 0);
     titleArea = top.removeFromLeft(70);
+    aboutButton.setBounds(top.removeFromRight(22).withSizeKeepingCentre(22, 22));
+    top.removeFromRight(6);
+    settingsButton.setBounds(top.removeFromRight(22).withSizeKeepingCentre(22, 22));
+    top.removeFromRight(6);
     switchButton.setBounds(top.removeFromRight(22).withSizeKeepingCentre(22, 22));
     top.removeFromRight(6);
     cameraLabel.setBounds(top.removeFromRight(juce::jmin(260, top.getWidth())));
@@ -368,6 +527,7 @@ void LiveCamAudioProcessorEditor::resized()
     statusArea = row;
 
     about.setBounds(getLocalBounds());
+    settings.setBounds(getLocalBounds());
 }
 
 void LiveCamAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)

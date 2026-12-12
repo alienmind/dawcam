@@ -40,7 +40,33 @@ public:
     std::function<void()> onClose;
 
 private:
-    juce::HyperlinkButton link { "livecam.alienmind.io", juce::URL("https://livecam.alienmind.io") };
+    juce::Image logo;
+    juce::Rectangle<int> logoArea, textArea;
+    juce::HyperlinkButton link { "github.com/alienmind/livecam", juce::URL("https://github.com/alienmind/livecam") };
+    IconButton closeButton;
+};
+
+/** Overlay with the plugin's settings. Reads and writes them on the processor. */
+class SettingsPanel : public juce::Component
+{
+public:
+    explicit SettingsPanel(LiveCamAudioProcessor&);
+    void paint(juce::Graphics&) override;
+    void resized() override;
+
+    /** Loads the current values into the controls. */
+    void refresh();
+
+    std::function<void()> onClose;
+
+private:
+    void apply();
+
+    LiveCamAudioProcessor& processor;
+    juce::ToggleButton saveMp4 { "Save the MP4 (video + audio)" };
+    juce::ToggleButton keepLossless { "Keep the lossless audio (WAV + log)" };
+    juce::Label qualityLabel { {}, "Video quality" }, audioLabel { {}, "MP4 audio" };
+    juce::ComboBox quality, mp4Audio;
     IconButton closeButton;
 };
 
@@ -75,11 +101,12 @@ private:
     juce::Rectangle<int> titleArea, statusArea;
 
     juce::Label cameraLabel;
-    IconButton switchButton, folderButton;
+    IconButton switchButton, folderButton, settingsButton, aboutButton;
     juce::ToggleButton autoRecToggle { "AutoRec" };
     juce::ComboBox followBox;
     RecButton recButton;
     AboutPanel about;
+    SettingsPanel settings;
 
     // Made after the controls are set up: a ComboBoxAttachment needs the items in place.
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> recAttachment, autoRecAttachment;
