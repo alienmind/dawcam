@@ -28,5 +28,5 @@
   decode). Measure CPU and `EngineMailbox::droppedFrames` at 1080p and 4K. Maybe a resolution
   choice in Settings (Auto/1080p/4K). Scale the preview on the GPU instead of reading back 10
   frames a second.
-- Promo video for YouTube: plan in `doc/VIDEO.md`. Waiting for the
-  maintainer's recorded performance.
+- Promo video (`doc/VIDEO.md`): the ad is published, and the 9:16 cut is rendered for Instagram
+  and Shorts. Left: the 6 s bumper.

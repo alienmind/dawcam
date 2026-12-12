@@ -1,0 +1,80 @@
+import { AbsoluteFill, Composition, OffthreadVideo, staticFile } from 'remotion';
+import config from '../video.config.json';
+import script from '../script.json';
+import { Promo, type Cue, type PromoProps, type SceneData } from './Promo';
+
+const AIR = 0.7; // seconds of picture after each line
+const CLOSE_AIR = 2.6; // the end card stays this long after its line
+
+async function json<T>(path: string): Promise<T> {
+  const res = await fetch(staticFile(path));
+  if (!res.ok) throw new Error(`Missing asset ${path}: run the voice step first (pnpm voice)`);
+  return (await res.json()) as T;
+}
+
+/** 24 frames of the performance, one every 14 s, to pick `performanceStart` from. */
+const Contact = () => (
+  <AbsoluteFill style={{ backgroundColor: '#000', display: 'flex', flexWrap: 'wrap' }}>
+    {Array.from({ length: 24 }, (_, i) => (
+      <div key={i} style={{ width: 320, height: 180, position: 'relative' }}>
+        <OffthreadVideo src={staticFile(config.performance)} startFrom={i * 14 * config.fps} muted style={{ width: 320, height: 180 }} />
+        <div style={{ position: 'absolute', left: 6, top: 4, color: '#ff0', font: '700 20px monospace', textShadow: '0 0 4px #000' }}>{i * 14}s</div>
+      </div>
+    ))}
+  </AbsoluteFill>
+);
+
+/** Scene timing from the voice: the same for every size of the ad. */
+const promoMetadata = async () => {
+  const voice = await json<Record<string, number>>(`voice/${config.voice}/durations.json`);
+  const captions = await json<Record<string, Cue[]>>(`voice/${config.voice}/captions.json`);
+  let from = 0;
+  const last = script.scenes.length - 1;
+  const scenes: SceneData[] = script.scenes.map((s, i) => {
+    const voiceSeconds = voice[s.id] ?? 0;
+    const seconds = Math.max('seconds' in s ? (s.seconds as number) : 0, voiceSeconds + (i === last ? CLOSE_AIR : AIR));
+    const frames = Math.round(seconds * config.fps);
+    const scene: SceneData = {
+      id: s.id,
+      text: s.voice,
+      cues: captions[s.id] ?? [],
+      from,
+      frames,
+      voiceSeconds,
+      overlay: s.overlay as SceneData['overlay'],
+      zoom: ('zoom' in s ? s.zoom : null) as SceneData['zoom'],
+    };
+    from += frames;
+    return scene;
+  });
+  return { durationInFrames: from, props: { scenes, performanceStart: script.performanceStart } };
+};
+
+const defaultProps = { scenes: [], performanceStart: script.performanceStart } satisfies PromoProps;
+
+export const Root = () => (
+  <>
+    <Composition
+      id="Promo"
+      component={Promo}
+      fps={config.fps}
+      width={config.width}
+      height={config.height}
+      durationInFrames={config.fps * 40}
+      defaultProps={defaultProps}
+      calculateMetadata={promoMetadata}
+    />
+    {/* The 9:16 cut for Instagram Reels and Stories, and YouTube Shorts: the same scenes, voice and captions. */}
+    <Composition
+      id="PromoVertical"
+      component={Promo}
+      fps={config.fps}
+      width={1080}
+      height={1920}
+      durationInFrames={config.fps * 40}
+      defaultProps={defaultProps}
+      calculateMetadata={promoMetadata}
+    />
+    <Composition id="Contact" component={Contact} fps={config.fps} width={1920} height={720} durationInFrames={1} />
+  </>
+);
