@@ -95,7 +95,10 @@ component() {
     # it finds anywhere on disk (a build folder, say) instead of installing to the location.
     i=0
     while /usr/libexec/PlistBuddy -c "Print :$i" "$plist" >/dev/null 2>&1; do
-        /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$plist"
+        # The key is missing for some bundles (seen for the VST3 on macos-latest): Set fails
+        # then, so delete it if present and add it.
+        /usr/libexec/PlistBuddy -c "Delete :$i:BundleIsRelocatable" "$plist" >/dev/null 2>&1 || true
+        /usr/libexec/PlistBuddy -c "Add :$i:BundleIsRelocatable bool false" "$plist"
         i=$((i + 1))
     done
     pkgbuild --root "$root" --component-plist "$plist" --identifier "$id.$1" \

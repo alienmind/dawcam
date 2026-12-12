@@ -50,9 +50,8 @@ jobs:
           Get-ChildItem dist
 
       # Inno Setup 6 is preinstalled on windows-latest (Windows Server 2025 image readme lists
-      # InnoSetup 6.7.1). The step may fail without blocking the zips: the installer is new.
+      # InnoSetup 6.7.1).
       - name: Installer
-        continue-on-error: true
         shell: pwsh
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
