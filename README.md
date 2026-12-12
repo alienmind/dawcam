@@ -1,6 +1,6 @@
-# DawCam
+# DAWCam
 
-![DawCam](doc/logo.jpg)
+![DAWCam](doc/logo.jpg)
 
 Audio plugin that records your webcam together with the audio passing through it. Put it at
 the end of the master bus. The audio goes through unchanged, with zero added latency, and each
@@ -13,7 +13,7 @@ dawcam_YYYYMMDD_HHMMSS.mp4   video (H.264, up to 1920x1080) with the audio (AAC 
 VST3 on Windows. AAX is experimental. macOS is planned. Tested in Ableton Live 12 with a USB
 webcam and a built-in laptop camera.
 
-DawCam is the successor of [m4l-livecam](https://github.com/alienmind/m4l-livecam), which
+DAWCam is the successor of [m4l-livecam](https://github.com/alienmind/m4l-livecam), which
 records video only.
 
 ## Download
@@ -54,7 +54,7 @@ shorter than 1 second are deleted.
 - Windows only. On other platforms it builds but records no video.
 - Sync is measured, not sample accurate: in tests the video started -65 to +100 ms from the
   audio, and the MP4 is aligned with that measured offset.
-- One DawCam instance per camera.
+- One DAWCam instance per camera.
 - Capture is capped at 1920x1080. In dim light many cameras drop to 20 to 24 fps.
 
 ## Building

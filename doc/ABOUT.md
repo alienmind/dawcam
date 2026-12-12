@@ -1,10 +1,10 @@
 ---
-title: "DawCam"
+title: "DAWCam"
 ---
 
-# DawCam
+# DAWCam
 
-![DawCam](logo.jpg)
+![DAWCam](logo.jpg)
 
 An audio plugin that records your webcam together with the audio of your set. Put it at the
 end of the master bus in Ableton Live (or any VST3 host), open its window, press Play, and
@@ -35,5 +35,5 @@ each take is saved as one MP4 with video and audio, already in sync.
   PACE-signed, so only Pro Tools Developer can load it.
 - macOS (VST3 and AU) is planned.
 
-DawCam is the native successor of the [M4L LiveCam](/m4l-livecam/index.html) Max for Live
+DAWCam is the native successor of the [M4L LiveCam](/m4l-livecam/index.html) Max for Live
 device, which can only record video.

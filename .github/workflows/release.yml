@@ -55,7 +55,7 @@ jobs:
         shell: pwsh
         run: |
           $notes = @"
-          DawCam $env:GITHUB_REF_NAME for Windows (x64).
+          DAWCam $env:GITHUB_REF_NAME for Windows (x64).
 
           - **VST3**: unzip and copy ``DawCam.vst3`` into ``C:\Program Files\Common Files\VST3``.
           - **AAX (experimental)**: never tested in Pro Tools and not PACE-signed, so it loads only in Pro Tools Developer.
@@ -63,4 +63,4 @@ jobs:
           The plugin records the webcam and the audio through it into one MP4. See the README.
           "@
           $zips = (Get-ChildItem dist/*.zip).FullName
-          gh release create $env:GITHUB_REF_NAME @zips --title "DawCam $env:GITHUB_REF_NAME" --notes $notes
+          gh release create $env:GITHUB_REF_NAME @zips --title "DAWCam $env:GITHUB_REF_NAME" --notes $notes

@@ -1,6 +1,6 @@
 # CLAUDE.md - working rules for agents in this repo
 
-DawCam is a JUCE audio plugin for the end of a master bus: VST3 on Windows now, macOS
+DAWCam is a JUCE audio plugin for the end of a master bus: VST3 on Windows now, macOS
 (VST3/AU) planned. It passes audio through unchanged and
 records the webcam (MP4) and the audio through it (WAV). Read `doc/ARCHITECTURE.md` for the design. This
 file is only the house rules, the things not derivable from the code.

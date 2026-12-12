@@ -17,7 +17,7 @@ Read from `modules/juce_video/native/juce_CameraDevice_windows.h`:
 - No audio path.
 
 Conclusion: it records, but at a quality well below what a webcam delivers, in WMV, video
-only. DawCam uses Media Foundation directly instead (capture engine + sink writer, H.264 MP4).
+only. DAWCam uses Media Foundation directly instead (capture engine + sink writer, H.264 MP4).
 
 ## Measured with DawCamTests (2026-12-11)
 
@@ -47,23 +47,23 @@ Machine as above: Lenovo, Intel Lunar Lake, camera "Camera Sensor Front" = OV32C
 the Intel IPU (`iacamera64.sys`, `iaisp64.sys`, `ov32c4.sys`, `iactrllogic64.sys`, all dated
 2025-02-11), user-mode part `intelic.dll` 63.22000.3.18255 in the Frame Server.
 
-DawCam then read it with an `IMFSourceReader` (`MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING`,
+DAWCam then read it with an `IMFSourceReader` (`MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING`,
 first video stream, 1920x1080 NV12, system memory frames).
 
-- 12-12 07:15:06 Live created DawCam, the editor opened on that camera, and Windows
+- 12-12 07:15:06 Live created DAWCam, the editor opened on that camera, and Windows
   bugchecked within about 30 s: 0x13A KERNEL_MODE_HEAP_CORRUPTION, found by the kernel's
   own heap compaction (`nt!RtlpHpVsSlotCompactChunks`).
 - 12-11 21:17 the Frame Server service crashed in `intelic.dll` (0xc0000005).
-- 12-11 21:59 DawCam used in Live; 22:15 Live crashed with a null read in its own code while
-  switching sets (no DawCam frame on any thread, camera already closed); about 22:20
+- 12-11 21:59 DAWCam used in Live; 22:15 Live crashed with a null read in its own code while
+  switching sets (no DAWCam frame on any thread, camera already closed); about 22:20
   bugcheck 0x3B in `Ntfs!NtfsAcquireExclusiveFcb` from `NtCreateFile` in "Ableton Plugin".
 - 12-11 18:56 bugcheck 0x34 in `FLTMGR` stream context teardown. Live's log does not reach
-  back far enough to say whether DawCam ran before it.
+  back far enough to say whether DAWCam ran before it.
 - The Frame Server error 0x80070428 and the corrupted JUCE files below were seen the same day.
 
 Every crash has a different victim (NTFS, filter manager, kernel heap, Live, Frame Server):
 memory was being overwritten, and the damage surfaced wherever it landed. A user-mode
-plugin cannot write kernel memory, so the writer is in the Intel camera stack, but DawCam's
+plugin cannot write kernel memory, so the writer is in the Intel camera stack, but DAWCam's
 use triggered it: the Windows Camera app on the same camera does not crash. The Camera app,
 Chrome and Teams use the capture engine with GPU frames, not a source reader with system
 memory frames.

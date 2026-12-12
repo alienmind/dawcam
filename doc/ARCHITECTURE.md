@@ -52,9 +52,9 @@ tests/DawCamTests.cpp     runs the capture code without a host
 | Thread | Owner | Does |
 |---|---|---|
 | Host audio thread | host | `processBlock`: reads the play head, pushes the block to `AudioCapture` |
-| DawCam audio writer | `AudioCapture` | polls the FIFOs every 5 ms, writes WAV files |
-| DawCam camera | `VideoCapture` | Media Foundation: reads frames, makes the preview, writes MP4 |
-| DawCam control | `Recorder` | polls inputs every 10 ms, starts, stops and finishes takes |
+| DAWCam audio writer | `AudioCapture` | polls the FIFOs every 5 ms, writes WAV files |
+| DAWCam camera | `VideoCapture` | Media Foundation: reads frames, makes the preview, writes MP4 |
+| DAWCam control | `Recorder` | polls inputs every 10 ms, starts, stops and finishes takes |
 | Message thread | host | editor; reads published state, posts requests |
 
 ## Audio path
