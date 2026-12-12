@@ -12,9 +12,12 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <mfcaptureengine.h>
 #include <mferror.h>
 #include <codecapi.h>
+#include <d3d11_4.h>
 #include <wrl/client.h>
+#include <mutex>
 
 using Microsoft::WRL::ComPtr;
 
@@ -24,9 +27,9 @@ namespace
     constexpr UINT32 maxCaptureWidth = 1920;
     constexpr UINT32 maxCaptureHeight = 1080;
 
-    // H.264 bits per pixel per frame. 0.25 gives about 15.5 Mbit/s at 1080p30, well above
-    // what a webcam image needs, so the encoder is never the quality limit.
-    constexpr double bitsPerPixel = 0.25;
+    // H.264 bits per pixel per frame, indexed by VideoCapture::Quality. At 1080p30 about 6,
+    // 15.5 and 31 Mbit/s. High is already above what a webcam image needs.
+    constexpr double bitsPerPixelFor[] = { 0.10, 0.25, 0.50 };
 
     juce::String hr2s(HRESULT hr)
     {
@@ -79,20 +82,130 @@ namespace
             CoTaskMemFree(devices);
         }
 
-        juce::String name(UINT32 i) const
+        juce::String name(UINT32 i) const        { return text(i, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME); }
+        juce::String symbolicLink(UINT32 i) const { return text(i, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK); }
+
+        juce::String text(UINT32 i, const GUID& key) const
         {
-            WCHAR* text = nullptr;
+            WCHAR* value = nullptr;
             UINT32 len = 0;
             juce::String result;
-            if (SUCCEEDED(devices[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &text, &len)))
+            if (SUCCEEDED(devices[i]->GetAllocatedString(key, &value, &len)))
             {
-                result = juce::String(text);
-                CoTaskMemFree(text);
+                result = juce::String(value);
+                CoTaskMemFree(value);
             }
             return result;
         }
 
         JUCE_DECLARE_NON_COPYABLE(DeviceList)
+    };
+
+    /** Where the capture engine's callbacks leave frames and events for the camera thread.
+        The callbacks run on Media Foundation's own threads: they only queue and notify. */
+    struct EngineMailbox
+    {
+        struct Frame
+        {
+            ComPtr<IMFSample> sample;
+            juce::int64 arrivalTicks = 0;
+        };
+
+        struct Event
+        {
+            GUID type {};
+            HRESULT status = S_OK;
+        };
+
+        // A few frames of slack. More would hold the engine's sample pool and stall it.
+        static constexpr size_t maxFrames = 3;
+
+        std::mutex mutex;
+        std::deque<Frame> frames;
+        std::deque<Event> events;
+        juce::Thread* owner = nullptr;   // null once the camera is closing: pushes are ignored
+        juce::int64 droppedFrames = 0;
+
+        void pushFrame(IMFSample* sample, juce::int64 ticks)
+        {
+            const std::lock_guard<std::mutex> sl(mutex);
+            if (owner == nullptr)
+                return;
+            if (frames.size() >= maxFrames)
+                ++droppedFrames;
+            else
+                frames.push_back({ sample, ticks });
+            owner->notify();
+        }
+
+        void pushEvent(const GUID& type, HRESULT status)
+        {
+            const std::lock_guard<std::mutex> sl(mutex);
+            if (owner == nullptr)
+                return;
+            events.push_back({ type, status });
+            owner->notify();
+        }
+    };
+
+    class EngineCallback final : public IMFCaptureEngineOnEventCallback,
+                                 public IMFCaptureEngineOnSampleCallback
+    {
+    public:
+        explicit EngineCallback(std::shared_ptr<EngineMailbox> m) : mailbox(std::move(m)) {}
+
+        STDMETHODIMP QueryInterface(REFIID riid, void** object) override
+        {
+            if (object == nullptr)
+                return E_POINTER;
+
+            if (riid == __uuidof(IUnknown) || riid == __uuidof(IMFCaptureEngineOnEventCallback))
+                *object = static_cast<IMFCaptureEngineOnEventCallback*>(this);
+            else if (riid == __uuidof(IMFCaptureEngineOnSampleCallback))
+                *object = static_cast<IMFCaptureEngineOnSampleCallback*>(this);
+            else
+            {
+                *object = nullptr;
+                return E_NOINTERFACE;
+            }
+
+            AddRef();
+            return S_OK;
+        }
+
+        STDMETHODIMP_(ULONG) AddRef() override { return ++refs; }
+
+        STDMETHODIMP_(ULONG) Release() override
+        {
+            const auto left = --refs;
+            if (left == 0)
+                delete this;
+            return left;
+        }
+
+        STDMETHODIMP OnEvent(IMFMediaEvent* event) override
+        {
+            GUID type = GUID_NULL;
+            HRESULT status = S_OK;
+            if (event != nullptr)
+            {
+                event->GetExtendedType(&type);
+                event->GetStatus(&status);
+            }
+            mailbox->pushEvent(type, status);
+            return S_OK;
+        }
+
+        STDMETHODIMP OnSample(IMFSample* sample) override
+        {
+            if (sample != nullptr)
+                mailbox->pushFrame(sample, juce::Time::getHighResolutionTicks());
+            return S_OK;
+        }
+
+    private:
+        std::atomic<ULONG> refs { 1 };
+        std::shared_ptr<EngineMailbox> mailbox;
     };
 }
 
@@ -144,6 +257,7 @@ struct VideoCapture::Impl : public juce::Thread
     // Shared state, guarded by `lock`.
     juce::CriticalSection lock;
     juce::StringArray deviceNames;
+    std::atomic<int> quality { (int) Quality::high };
     juce::String openName, formatText, error;
     juce::String requestedName;
     bool openRequested = false;
@@ -165,7 +279,13 @@ struct VideoCapture::Impl : public juce::Thread
     //==========================================================================
     // Capture thread only.
     ComPtr<IMFMediaSource> source;
-    ComPtr<IMFSourceReader> reader;
+    ComPtr<ID3D11Device> d3dDevice;
+    ComPtr<IMFDXGIDeviceManager> deviceManager;
+    ComPtr<IMFCaptureEngine> engine;
+    std::shared_ptr<EngineMailbox> mailbox;
+    ComPtr<EngineCallback> callback;
+    ComPtr<IMFMediaType> frameType;   // the NV12 type the preview sink delivers
+    bool previewing = false;
     UINT32 width = 0, height = 0, rateNum = 30, rateDen = 1;
 
     std::shared_ptr<VideoTake> active;
@@ -174,6 +294,7 @@ struct VideoCapture::Impl : public juce::Thread
     LONGLONG baseTime = -1, lastTime = 0;
 
     double fps() const { return rateDen > 0 ? (double) rateNum / (double) rateDen : 30.0; }
+    bool cameraRunning() const { return engine != nullptr && previewing; }
 
     void run() override
     {
@@ -188,10 +309,11 @@ struct VideoCapture::Impl : public juce::Thread
             if (SUCCEEDED(mfResult))
                 handleRequests();
 
-            if (reader != nullptr)
-                readOneFrame();
-            else
-                wait(100);
+            if (cameraRunning() && handleEngineEvents())
+                handleFrames();
+
+            // OnSample and OnEvent call notify(), so this returns as soon as there is work.
+            wait(cameraRunning() ? 50 : 100);
         }
 
         // Closing the window ends a take normally: the file written so far is kept.
@@ -248,7 +370,7 @@ struct VideoCapture::Impl : public juce::Thread
 
             if (next->stopRequested.load())
                 closeTake(*next, {});
-            else if (reader == nullptr)
+            else if (! cameraRunning())
                 closeTake(*next, "no camera open");
             else
                 beginTake(next);
@@ -274,30 +396,30 @@ struct VideoCapture::Impl : public juce::Thread
     }
 
     //==========================================================================
-    void enumerate()
+    /** Publishes the device names and returns them. */
+    juce::StringArray enumerate(const DeviceList& list)
     {
-        DeviceList list;
         juce::StringArray names;
         for (UINT32 i = 0; i < list.count; ++i)
             names.add(list.name(i));
 
         const juce::ScopedLock sl(lock);
         deviceNames = names;
+        return names;
+    }
+
+    void enumerate()
+    {
+        DeviceList list;
+        enumerate(list);
     }
 
     void openCamera(const juce::String& wanted)
     {
         DeviceList list;
-        juce::StringArray names;
-        for (UINT32 i = 0; i < list.count; ++i)
-            names.add(list.name(i));
+        const auto names = enumerate(list);
 
-        {
-            const juce::ScopedLock sl(lock);
-            deviceNames = names;
-        }
-
-        if (list.count == 0)
+        if (names.isEmpty())
         {
             setError("No camera found");
             return;
@@ -315,60 +437,144 @@ struct VideoCapture::Impl : public juce::Thread
             return;
         }
 
-        ComPtr<IMFAttributes> readerAttrs;
-        MFCreateAttributes(&readerAttrs, 1);
-        // Lets the reader decode MJPG and convert YUY2 to NV12 for us.
-        readerAttrs->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE);
-
-        hr = MFCreateSourceReaderFromMediaSource(source.Get(), readerAttrs.Get(), &reader);
-        if (FAILED(hr))
+        juce::String chosen;
+        const auto failure = startEngine(chosen);
+        if (failure.isNotEmpty())
         {
-            setError("Could not read " + names[index] + " (" + hr2s(hr) + ")");
             closeCamera();
+            setError("Could not start " + names[index] + ": " + failure);
             return;
         }
-
-        reader->SetStreamSelection((DWORD) MF_SOURCE_READER_ALL_STREAMS, FALSE);
-        reader->SetStreamSelection((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
-
-        const auto chosen = chooseNativeType();
-
-        ComPtr<IMFMediaType> outType;
-        MFCreateMediaType(&outType);
-        outType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-        outType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
-        hr = reader->SetCurrentMediaType((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, outType.Get());
-        if (FAILED(hr))
-        {
-            setError("Camera cannot deliver NV12 (" + hr2s(hr) + ")");
-            closeCamera();
-            return;
-        }
-
-        readFormat();
 
         const juce::ScopedLock sl(lock);
         openName = names[index];
         formatText = juce::String(width) + "x" + juce::String(height) + " "
                    + juce::String(fps(), 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + " fps"
-                   + (chosen.isNotEmpty() ? " (" + chosen + ")" : juce::String());
+                   + (chosen.isNotEmpty() ? " (" + chosen + ")" : juce::String())
+                   + (deviceManager != nullptr ? ", GPU frames" : ", CPU frames");
         error = {};
     }
 
-    /** Picks the largest size up to 1080p, preferring 24 fps or more. Returns the subtype. */
-    juce::String chooseNativeType()
+    /** A D3D11 device for the capture engine and the encoder, so frames stay on the GPU as
+        they do in the Camera app, Chrome and Teams. Without one the engine still works with
+        frames in system memory. */
+    void createDeviceManager()
     {
+        const UINT flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        auto hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0,
+                                    D3D11_SDK_VERSION, &d3dDevice, nullptr, nullptr);
+        if (FAILED(hr))
+            return;
+
+        // The engine, the encoder and our preview readback all use the device.
+        ComPtr<ID3D11Multithread> multithread;
+        if (SUCCEEDED(d3dDevice.As(&multithread)))
+            multithread->SetMultithreadProtected(TRUE);
+
+        UINT token = 0;
+        hr = MFCreateDXGIDeviceManager(&token, &deviceManager);
+        if (SUCCEEDED(hr))
+            hr = deviceManager->ResetDevice(d3dDevice.Get(), token);
+
+        if (FAILED(hr))
+        {
+            deviceManager.Reset();
+            d3dDevice.Reset();
+        }
+    }
+
+    /** Initializes the capture engine on `source` and starts the preview stream. Returns
+        an error, or an empty string on success. */
+    juce::String startEngine(juce::String& chosenSubtype)
+    {
+        createDeviceManager();
+
+        ComPtr<IMFCaptureEngineClassFactory> factory;
+        auto hr = CoCreateInstance(CLSID_MFCaptureEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+        if (SUCCEEDED(hr))
+            hr = factory->CreateInstance(CLSID_MFCaptureEngine, IID_PPV_ARGS(&engine));
+        if (FAILED(hr))
+            return "no capture engine (" + hr2s(hr) + ")";
+
+        mailbox = std::make_shared<EngineMailbox>();
+        mailbox->owner = this;
+        callback.Attach(new EngineCallback(mailbox));
+
+        ComPtr<IMFAttributes> attrs;
+        MFCreateAttributes(&attrs, 2);
+        attrs->SetUINT32(MF_CAPTURE_ENGINE_USE_VIDEO_DEVICE_ONLY, TRUE);
+        if (deviceManager != nullptr)
+            attrs->SetUnknown(MF_CAPTURE_ENGINE_D3D_MANAGER, deviceManager.Get());
+
+        hr = engine->Initialize(callback.Get(), attrs.Get(), nullptr, source.Get());
+        if (SUCCEEDED(hr))
+            hr = waitForEvent(MF_CAPTURE_ENGINE_INITIALIZED, 10000, true);
+        if (FAILED(hr))
+            return "the capture engine did not initialize (" + hr2s(hr) + ")";
+
+        ComPtr<IMFCaptureSource> captureSource;
+        hr = engine->GetSource(&captureSource);
+        if (FAILED(hr))
+            return "no capture source (" + hr2s(hr) + ")";
+
+        chosenSubtype = chooseDeviceType(captureSource.Get());
+        if (chosenSubtype.isEmpty())
+            return "no NV12, YUY2 or MJPG format up to 1080p";
+
+        // NV12 at the device's size and rate: what the H.264 encoder takes without conversion.
+        MFCreateMediaType(&frameType);
+        frameType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        frameType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+        frameType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        frameType->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+        MFSetAttributeSize(frameType.Get(), MF_MT_FRAME_SIZE, width, height);
+        MFSetAttributeRatio(frameType.Get(), MF_MT_FRAME_RATE, rateNum, rateDen);
+        MFSetAttributeRatio(frameType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+
+        ComPtr<IMFCaptureSink> sink;
+        ComPtr<IMFCapturePreviewSink> previewSink;
+        hr = engine->GetSink(MF_CAPTURE_ENGINE_SINK_TYPE_PREVIEW, &sink);
+        if (SUCCEEDED(hr))
+            hr = sink.As(&previewSink);
+        if (SUCCEEDED(hr))
+            hr = previewSink->RemoveAllStreams();
+
+        DWORD sinkStream = 0;
+        if (SUCCEEDED(hr))
+            hr = previewSink->AddStream((DWORD) MF_CAPTURE_ENGINE_PREFERRED_SOURCE_STREAM_FOR_VIDEO_PREVIEW,
+                                        frameType.Get(), nullptr, &sinkStream);
+        if (SUCCEEDED(hr))
+            hr = previewSink->SetSampleCallback(sinkStream, callback.Get());
+        if (FAILED(hr))
+            return "the preview stream refused NV12 (" + hr2s(hr) + ")";
+
+        hr = engine->StartPreview();
+        if (SUCCEEDED(hr))
+            hr = waitForEvent(MF_CAPTURE_ENGINE_PREVIEW_STARTED, 10000, true);
+        if (FAILED(hr))
+            return "the preview did not start (" + hr2s(hr) + ")";
+
+        previewing = true;
+        return {};
+    }
+
+    /** Picks the largest size up to 1080p on the stream the driver marks for preview, the
+        one the Camera app uses, preferring 24 fps or more. Returns the subtype name. */
+    juce::String chooseDeviceType(IMFCaptureSource* captureSource)
+    {
+        const auto stream = (DWORD) MF_CAPTURE_ENGINE_PREFERRED_SOURCE_STREAM_FOR_VIDEO_PREVIEW;
         ComPtr<IMFMediaType> best;
         GUID bestSubtype {};
         bool bestFast = false;
         UINT64 bestArea = 0;
         double bestRate = 0.0;
         int bestRank = -1;
+        UINT32 bestW = 0, bestH = 0, bestNum = 30, bestDen = 1;
 
         for (DWORD i = 0;; ++i)
         {
             ComPtr<IMFMediaType> type;
-            if (FAILED(reader->GetNativeMediaType((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, i, &type)))
+            if (FAILED(captureSource->GetAvailableDeviceMediaType(stream, i, &type)))
                 break;
 
             GUID subtype {};
@@ -395,36 +601,125 @@ struct VideoCapture::Impl : public juce::Thread
                 bestArea = area;
                 bestRate = rate;
                 bestRank = rank;
+                bestW = w;
+                bestH = h;
+                bestNum = num > 0 ? num : 30;
+                bestDen = den > 0 ? den : 1;
             }
         }
 
-        if (best == nullptr)
+        if (best == nullptr || FAILED(captureSource->SetCurrentDeviceMediaType(stream, best.Get())))
             return {};
 
-        reader->SetCurrentMediaType((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, best.Get());
+        width = bestW;
+        height = bestH;
+        rateNum = bestNum;
+        rateDen = bestDen;
         return subtypeName(bestSubtype);
     }
 
-    void readFormat()
+    /** Waits for one engine event. An engine error event, a timeout or (when honourExit)
+        a thread exit request ends the wait with a failure code. Every wait is bounded so the
+        thread always exits well inside stopThread's timeout: JUCE kills a thread that does
+        not, even in the middle of a Media Foundation call. */
+    HRESULT waitForEvent(const GUID& wanted, int timeoutMs, bool honourExit)
     {
-        ComPtr<IMFMediaType> type;
-        if (SUCCEEDED(reader->GetCurrentMediaType((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type)))
+        const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
+        for (;;)
         {
-            MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height);
-            if (FAILED(MFGetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, &rateNum, &rateDen)) || rateNum == 0 || rateDen == 0)
             {
-                rateNum = 30;
-                rateDen = 1;
+                const std::lock_guard<std::mutex> sl(mailbox->mutex);
+                for (auto it = mailbox->events.begin(); it != mailbox->events.end(); ++it)
+                {
+                    if (it->type == wanted || it->type == MF_CAPTURE_ENGINE_ERROR)
+                    {
+                        const auto status = it->type == wanted ? it->status
+                                                               : (FAILED(it->status) ? it->status : E_FAIL);
+                        mailbox->events.erase(it);
+                        return status;
+                    }
+                }
             }
+
+            if (honourExit && threadShouldExit())
+                return E_ABORT;
+            if (juce::Time::getMillisecondCounter() >= deadline)
+                return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            wait(20);
+        }
+    }
+
+    /** Returns false when the engine reported an error and the camera was closed. */
+    bool handleEngineEvents()
+    {
+        std::deque<EngineMailbox::Event> events;
+        {
+            const std::lock_guard<std::mutex> sl(mailbox->mutex);
+            events.swap(mailbox->events);
+        }
+
+        for (auto& e : events)
+        {
+            if (e.type == MF_CAPTURE_ENGINE_ERROR || FAILED(e.status))
+            {
+                const auto msg = "Camera stopped (" + hr2s(FAILED(e.status) ? e.status : E_FAIL) + ")";
+                finalizeActive(msg);
+                closeCamera();
+                setError(msg);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void handleFrames()
+    {
+        std::deque<EngineMailbox::Frame> frames;
+        {
+            const std::lock_guard<std::mutex> sl(mailbox->mutex);
+            frames.swap(mailbox->frames);
+        }
+
+        for (auto& f : frames)
+        {
+            if (previewWanted.load())
+                makePreview(f.sample.Get());
+
+            LONGLONG timestamp = 0;
+            if (writer != nullptr && SUCCEEDED(f.sample->GetSampleTime(&timestamp)))
+                writeFrame(f.sample.Get(), timestamp, f.arrivalTicks);
         }
     }
 
     void closeCamera()
     {
-        reader.Reset();
+        if (engine != nullptr && previewing)
+        {
+            engine->StopPreview();
+            waitForEvent(MF_CAPTURE_ENGINE_PREVIEW_STOPPED, 3000, false);
+        }
+        previewing = false;
+
+        // Frames hold the engine's GPU textures: release them before the engine.
+        if (mailbox != nullptr)
+        {
+            const std::lock_guard<std::mutex> sl(mailbox->mutex);
+            mailbox->owner = nullptr;
+            mailbox->frames.clear();
+            mailbox->events.clear();
+        }
+
+        engine.Reset();
+        callback.Reset();
+        mailbox.reset();
+        frameType.Reset();
+
         if (source != nullptr)
             source->Shutdown();
         source.Reset();
+
+        deviceManager.Reset();
+        d3dDevice.Reset();
         width = height = 0;
 
         const juce::ScopedLock sl(lock);
@@ -433,102 +728,93 @@ struct VideoCapture::Impl : public juce::Thread
     }
 
     //==========================================================================
-    void readOneFrame()
-    {
-        DWORD actualStream = 0, flags = 0;
-        LONGLONG timestamp = 0;
-        ComPtr<IMFSample> sample;
-
-        const auto hr = reader->ReadSample((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0,
-                                           &actualStream, &flags, &timestamp, &sample);
-        const auto arrivalTicks = juce::Time::getHighResolutionTicks();
-
-        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR) != 0 || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
-        {
-            const auto msg = "Camera stopped" + (FAILED(hr) ? " (" + hr2s(hr) + ")" : juce::String());
-            finalizeActive(msg);
-            closeCamera();
-            setError(msg);
-            return;
-        }
-
-        if ((flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) != 0)
-            readFormat();
-
-        if ((flags & MF_SOURCE_READERF_STREAMTICK) != 0 && writer != nullptr && baseTime >= 0)
-            writer->SendStreamTick(streamIndex, juce::jmax<LONGLONG>(0, timestamp - baseTime));
-
-        if (sample == nullptr)
-            return;
-
-        if (previewWanted.load())
-            makePreview(sample.Get());
-
-        if (writer != nullptr)
-            writeFrame(sample.Get(), timestamp, arrivalTicks);
-    }
-
     void makePreview(IMFSample* sample)
     {
         if (width == 0 || height == 0)
             return;
 
         ComPtr<IMFMediaBuffer> buffer;
-        if (FAILED(sample->ConvertToContiguousBuffer(&buffer)))
+        if (FAILED(sample->GetBufferByIndex(0, &buffer)))
+            return;
+
+        // A 2D buffer (GPU texture or system memory) gives the real pitch. Locking a GPU
+        // texture copies it to system memory.
+        ComPtr<IMF2DBuffer2> buffer2d;
+        BYTE* scan0 = nullptr;
+        BYTE* start = nullptr;
+        LONG pitch = 0;
+        DWORD length = 0;
+        if (SUCCEEDED(buffer.As(&buffer2d))
+            && SUCCEEDED(buffer2d->Lock2DSize(MF2DBuffer_LockFlags_Read, &scan0, &pitch, &start, &length)))
+        {
+            if (pitch > 0 && scan0 >= start)
+                convertNV12(scan0, (size_t) pitch, (size_t) length - (size_t) (scan0 - start));
+            buffer2d->Unlock2D();
+            return;
+        }
+
+        ComPtr<IMFMediaBuffer> contiguous;
+        if (FAILED(sample->ConvertToContiguousBuffer(&contiguous)))
             return;
 
         BYTE* data = nullptr;
-        DWORD maxLength = 0, length = 0;
-        if (FAILED(buffer->Lock(&data, &maxLength, &length)))
+        DWORD maxLength = 0;
+        if (SUCCEEDED(contiguous->Lock(&data, &maxLength, &length)))
+        {
+            convertNV12(data, (size_t) width, (size_t) length);
+            contiguous->Unlock();
+        }
+    }
+
+    /** NV12 is a Y plane of `pitch` bytes per row, then an interleaved UV plane of half the
+        rows. The Y plane can have padding rows, found from the length. Reads nothing past
+        `length`. */
+    void convertNV12(const BYTE* data, size_t pitch, size_t length)
+    {
+        if (pitch < width)
             return;
 
-        // A contiguous NV12 buffer is a Y plane of `pitch` bytes per row followed by an
-        // interleaved UV plane of half the rows. The Y plane can have padding rows.
-        const auto pitch = (DWORD) width;
-        const auto planeRows = length >= pitch * 3 / 2 ? (DWORD) (length * 2 / (pitch * 3)) : 0;
+        const auto planeRows = length * 2 / (pitch * 3);
+        if (planeRows < height || (planeRows + height / 2) * pitch > length)
+            return;
 
-        if (planeRows >= height)
+        const auto step = (int) std::ceil((double) width / previewMaxWidth);
+        const auto pw = (int) width / step;
+        const auto ph = (int) height / step;
+        juce::Image img(juce::Image::ARGB, pw, ph, false, juce::SoftwareImageType());
+
         {
-            const auto step = (int) std::ceil((double) width / previewMaxWidth);
-            const auto pw = (int) width / step;
-            const auto ph = (int) height / step;
-            juce::Image img(juce::Image::ARGB, pw, ph, false, juce::SoftwareImageType());
+            const juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
+            const BYTE* uvPlane = data + planeRows * pitch;
 
+            for (int y = 0; y < ph; ++y)
             {
-                const juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
-                const BYTE* uvPlane = data + (size_t) planeRows * pitch;
+                const auto sy = (size_t) (y * step);
+                const BYTE* yRow = data + sy * pitch;
+                const BYTE* uvRow = uvPlane + (sy / 2) * pitch;
+                auto* dest = bd.getLinePointer(y);
 
-                for (int y = 0; y < ph; ++y)
+                for (int x = 0; x < pw; ++x)
                 {
-                    const auto sy = y * step;
-                    const BYTE* yRow = data + (size_t) sy * pitch;
-                    const BYTE* uvRow = uvPlane + (size_t) (sy / 2) * pitch;
-                    auto* dest = bd.getLinePointer(y);
+                    const auto sx = (size_t) (x * step);
+                    const int c = (int) yRow[sx] - 16;
+                    const int d = (int) uvRow[sx & ~(size_t) 1] - 128;
+                    const int e = (int) uvRow[(sx & ~(size_t) 1) + 1] - 128;
 
-                    for (int x = 0; x < pw; ++x)
-                    {
-                        const auto sx = x * step;
-                        const int c = (int) yRow[sx] - 16;
-                        const int d = (int) uvRow[sx & ~1] - 128;
-                        const int e = (int) uvRow[(sx & ~1) + 1] - 128;
+                    // BT.601 studio range. Good enough for a preview.
+                    const auto r = juce::jlimit(0, 255, (298 * c + 409 * e + 128) >> 8);
+                    const auto g = juce::jlimit(0, 255, (298 * c - 100 * d - 208 * e + 128) >> 8);
+                    const auto b = juce::jlimit(0, 255, (298 * c + 516 * d + 128) >> 8);
 
-                        // BT.601 studio range. Good enough for a preview.
-                        const auto r = juce::jlimit(0, 255, (298 * c + 409 * e + 128) >> 8);
-                        const auto g = juce::jlimit(0, 255, (298 * c - 100 * d - 208 * e + 128) >> 8);
-                        const auto b = juce::jlimit(0, 255, (298 * c + 516 * d + 128) >> 8);
-
-                        reinterpret_cast<juce::PixelARGB*>(dest + x * bd.pixelStride)
-                            ->setARGB(255, (juce::uint8) r, (juce::uint8) g, (juce::uint8) b);
-                    }
+                    reinterpret_cast<juce::PixelARGB*>(dest + x * bd.pixelStride)
+                        ->setARGB(255, (juce::uint8) r, (juce::uint8) g, (juce::uint8) b);
                 }
             }
-
-            const juce::SpinLock::ScopedLockType sl(previewLock);
-            preview = img;
-            ++previewSerial;
         }
 
-        buffer->Unlock();
+        const juce::SpinLock::ScopedLockType sl(previewLock);
+        preview = img;
+        ++previewSerial;
     }
 
     //==========================================================================
@@ -537,10 +823,14 @@ struct VideoCapture::Impl : public juce::Thread
         writer.Reset();
 
         ComPtr<IMFAttributes> attrs;
-        MFCreateAttributes(&attrs, 2);
+        MFCreateAttributes(&attrs, 3);
         attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware ? TRUE : FALSE);
-        // Live capture: never let the writer hold back the reader.
+        // Live capture: never let the writer hold back the camera.
         attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+        // The hardware encoder reads the engine's GPU textures directly. The software one
+        // gets them copied to system memory by the buffer's Lock.
+        if (hardware && deviceManager != nullptr)
+            attrs->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, deviceManager.Get());
 
         auto hr = MFCreateSinkWriterFromURL(file.getFullPathName().toWideCharPointer(), nullptr, attrs.Get(), &writer);
         if (FAILED(hr))
@@ -549,7 +839,8 @@ struct VideoCapture::Impl : public juce::Thread
             return false;
         }
 
-        const auto bitrate = (UINT32) juce::jlimit(2.0e6, 40.0e6, width * (double) height * fps() * bitsPerPixel);
+        const auto bpp = bitsPerPixelFor[juce::jlimit(0, 2, quality.load())];
+        const auto bitrate = (UINT32) juce::jlimit(2.0e6, 50.0e6, width * (double) height * fps() * bpp);
 
         ComPtr<IMFMediaType> outType;
         MFCreateMediaType(&outType);
@@ -570,10 +861,9 @@ struct VideoCapture::Impl : public juce::Thread
             return false;
         }
 
-        ComPtr<IMFMediaType> readerType, inType;
-        reader->GetCurrentMediaType((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, &readerType);
+        ComPtr<IMFMediaType> inType;
         MFCreateMediaType(&inType);
-        readerType->CopyAllItems(inType.Get());
+        frameType->CopyAllItems(inType.Get());
 
         hr = writer->SetInputMediaType(streamIndex, inType.Get(), nullptr);
         if (FAILED(hr))
@@ -700,6 +990,28 @@ juce::StringArray VideoCapture::getDeviceNames() const
     return impl->deviceNames;
 }
 
+void VideoCapture::setQuality(Quality q) noexcept
+{
+    impl->quality.store((int) q);
+}
+
+juce::StringArray VideoCapture::describeDevices()
+{
+    const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const auto mf = MFStartup(MF_VERSION);
+
+    juce::StringArray lines;
+    {
+        DeviceList list;   // enumerates only: no device is activated
+        for (UINT32 i = 0; i < list.count; ++i)
+            lines.add(list.name(i) + "  " + list.symbolicLink(i));
+    }
+
+    if (SUCCEEDED(mf))  MFShutdown();
+    if (SUCCEEDED(com)) CoUninitialize();
+    return lines;
+}
+
 void VideoCapture::refreshDevices()
 {
     {
@@ -789,6 +1101,8 @@ struct VideoCapture::Impl {};
 VideoCapture::VideoCapture() : impl(std::make_unique<Impl>()) {}
 VideoCapture::~VideoCapture() = default;
 juce::StringArray VideoCapture::getDeviceNames() const { return {}; }
+juce::StringArray VideoCapture::describeDevices() { return {}; }
+void VideoCapture::setQuality(Quality) noexcept {}
 void VideoCapture::refreshDevices() {}
 void VideoCapture::open(const juce::String&) {}
 void VideoCapture::close() {}
