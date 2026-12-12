@@ -63,7 +63,7 @@ public:
     void setQuality(Quality q) noexcept;
 
     /** One line per camera: name and symbolic link. Enumerates only, never
-        activates a camera, so it is safe to run anywhere. For LiveCamTests --list-cameras. */
+        activates a camera, so it is safe to run anywhere. For DawCamTests --list-cameras. */
     static juce::StringArray describeDevices();
 
     //==========================================================================

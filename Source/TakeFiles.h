@@ -4,7 +4,7 @@
 
 namespace TakeFiles
 {
-    /** "livecam_YYYYMMDD_HHMMSS", the same pattern as the Max for Live device. */
+    /** "dawcam_YYYYMMDD_HHMMSS". */
     juce::String baseNameFor(juce::Time time);
 
     /** folder/base, with _2, _3 ... appended until none of base.wav, base.mp4 and base.log
@@ -12,7 +12,7 @@ namespace TakeFiles
         share a name, or the second would overwrite the first. */
     juce::File uniqueBase(const juce::File& folder, const juce::String& base, const juce::File& previous);
 
-    /** Default output folder when none is chosen: Videos/LiveCam. */
+    /** Default output folder when none is chosen: Videos/DawCam. */
     juce::File defaultFolder();
 
     /** The camera writes here during the take; the muxed base.mp4 replaces it afterwards. */
@@ -29,5 +29,5 @@ namespace TakeFiles
     juce::File liveSetFolderFromLog(const juce::String& logText);
 
     /** Subfolder of the set folder that takes go to. */
-    inline const char* const takesSubfolder = "LiveCam";
+    inline const char* const takesSubfolder = "DawCam";
 }

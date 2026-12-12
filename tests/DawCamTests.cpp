@@ -1,12 +1,12 @@
-// LiveCamTests: drives AudioCapture, Recorder and VideoCapture without a host.
+// DawCamTests: drives AudioCapture, Recorder and VideoCapture without a host.
 //
 // A fake audio thread pushes 10 ms blocks of a ramp signal (sample index mod 1000, divided
 // by 1000) with a fake transport. The checks read the files back: a WAV is good when every
 // sample follows the one before it, which proves no block was lost, repeated or reordered.
 //
-// Usage: LiveCamTests [output folder] [--no-video]
-//        LiveCamTests --list-cameras   (enumerates only, opens no camera)
-//        LiveCamTests --mux <video.mp4> <take.wav> <offset_s> <out.mp4> [alac]
+// Usage: DawCamTests [output folder] [--no-video]
+//        DawCamTests --list-cameras   (enumerates only, opens no camera)
+//        DawCamTests --mux <video.mp4> <take.wav> <offset_s> <out.mp4> [alac]
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -184,7 +184,7 @@ namespace
             host.playing = false;
             hold(500);
             waitIdle(recorder);
-            check(recorder.getStatus().message.startsWith("Saved livecam_"), "take 1 saved: " + recorder.getStatus().message);
+            check(recorder.getStatus().message.startsWith("Saved dawcam_"), "take 1 saved: " + recorder.getStatus().message);
 
             host.playing = true;            // blip, 0.3 s
             host.recording = true;
@@ -740,7 +740,7 @@ int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juce;
 
-    // LiveCamTests --mux <video.mp4> <take.wav> <video_minus_audio_seconds> <out.mp4> [alac]
+    // DawCamTests --mux <video.mp4> <take.wav> <video_minus_audio_seconds> <out.mp4> [alac]
     // Muxes existing files; touches no camera.
     if ((argc == 6 || argc == 7) && juce::String(argv[1]) == "--mux")
     {
@@ -751,7 +751,7 @@ int main(int argc, char* argv[])
         return r.ok ? 0 : 1;
     }
 
-    // LiveCamTests --list-cameras: which cameras the plugin may open. Opens none.
+    // DawCamTests --list-cameras: which cameras the plugin may open. Opens none.
     if (argc == 2 && juce::String(argv[1]) == "--list-cameras")
     {
         for (auto& line : VideoCapture::describeDevices())
@@ -761,7 +761,7 @@ int main(int argc, char* argv[])
 
     auto root = argc > 1 &&juce::String(argv[1]) != "--no-video"
                   ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[1])
-                  : juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("LiveCamTests");
+                  : juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("DawCamTests");
     bool withVideo = true;
     for (int i = 1; i < argc; ++i)
         if (juce::String(argv[i]) == "--no-video")

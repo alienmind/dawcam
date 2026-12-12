@@ -213,7 +213,7 @@ namespace
 struct VideoCapture::Impl : public juce::Thread
 {
     // The thread is not started here: VideoCapture::open() starts it, close() stops it.
-    Impl() : juce::Thread("LiveCam camera") {}
+    Impl() : juce::Thread("DawCam camera") {}
 
     ~Impl() override
     {

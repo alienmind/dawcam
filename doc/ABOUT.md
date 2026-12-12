@@ -1,16 +1,16 @@
 ---
-title: "LiveCam"
+title: "DawCam"
 ---
 
-# LiveCam
+# DawCam
 
-![LiveCam](logo.jpg)
+![DawCam](logo.jpg)
 
 An audio plugin that records your webcam together with the audio of your set. Put it at the
 end of the master bus in Ableton Live (or any VST3 host), open its window, press Play, and
 each take is saved as one MP4 with video and audio, already in sync.
 
-[Source on GitHub](https://github.com/alienmind/livecam)
+[Source on GitHub](https://github.com/alienmind/dawcam)
 
 ## What it does
 
@@ -18,7 +18,7 @@ each take is saved as one MP4 with video and audio, already in sync.
 - Records the webcam as H.264 (up to 1920x1080) and adds the audio through the plugin to the
   same MP4, aligned to the measured start offset (checked within 0.1 ms in automated tests).
 - AutoRec follows the transport: Play (default) or Live's Arrangement Record. Rec works by hand.
-- In Ableton Live, takes go next to the open set, in `<set folder>\LiveCam`.
+- In Ableton Live, takes go next to the open set, in `<set folder>\DawCam`.
 - Nothing records in the background: the camera is only on while the plugin window is open.
 
 ## Settings
@@ -35,5 +35,5 @@ each take is saved as one MP4 with video and audio, already in sync.
   PACE-signed, so only Pro Tools Developer can load it.
 - macOS (VST3 and AU) is planned.
 
-LiveCam is the native successor of the [M4L LiveCam](/m4l-livecam/index.html) Max for Live
+DawCam is the native successor of the [M4L LiveCam](/m4l-livecam/index.html) Max for Live
 device, which can only record video.

@@ -5,12 +5,12 @@
 #include "Recorder.h"
 #include "VideoCapture.h"
 
-class LiveCamAudioProcessor : public juce::AudioProcessor,
+class DawCamAudioProcessor : public juce::AudioProcessor,
                               private juce::AudioProcessorValueTreeState::Listener
 {
 public:
-    LiveCamAudioProcessor();
-    ~LiveCamAudioProcessor() override;
+    DawCamAudioProcessor();
+    ~DawCamAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -69,5 +69,5 @@ private:
     bool editorIsOpen = false;    // message thread
     VideoCapture::Quality videoQuality = VideoCapture::Quality::high;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LiveCamAudioProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DawCamAudioProcessor)
 };

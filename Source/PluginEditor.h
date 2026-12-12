@@ -42,7 +42,7 @@ public:
 private:
     juce::Image logo;
     juce::Rectangle<int> logoArea, textArea;
-    juce::HyperlinkButton link { "github.com/alienmind/livecam", juce::URL("https://github.com/alienmind/livecam") };
+    juce::HyperlinkButton link { "github.com/alienmind/dawcam", juce::URL("https://github.com/alienmind/dawcam") };
     IconButton closeButton;
 };
 
@@ -50,7 +50,7 @@ private:
 class SettingsPanel : public juce::Component
 {
 public:
-    explicit SettingsPanel(LiveCamAudioProcessor&);
+    explicit SettingsPanel(DawCamAudioProcessor&);
     void paint(juce::Graphics&) override;
     void resized() override;
 
@@ -62,7 +62,7 @@ public:
 private:
     void apply();
 
-    LiveCamAudioProcessor& processor;
+    DawCamAudioProcessor& processor;
     juce::ToggleButton saveMp4 { "Save the MP4 (video + audio)" };
     juce::ToggleButton keepLossless { "Keep the lossless audio (WAV + log)" };
     juce::Label qualityLabel { {}, "Video quality" }, audioLabel { {}, "MP4 audio" };
@@ -70,12 +70,12 @@ private:
     IconButton closeButton;
 };
 
-class LiveCamAudioProcessorEditor : public juce::AudioProcessorEditor,
+class DawCamAudioProcessorEditor : public juce::AudioProcessorEditor,
                                     private juce::Timer
 {
 public:
-    explicit LiveCamAudioProcessorEditor(LiveCamAudioProcessor&);
-    ~LiveCamAudioProcessorEditor() override;
+    explicit DawCamAudioProcessorEditor(DawCamAudioProcessor&);
+    ~DawCamAudioProcessorEditor() override;
 
     void paint(juce::Graphics&) override;
     void paintOverChildren(juce::Graphics&) override;
@@ -91,7 +91,7 @@ private:
     void nextCamera();
     juce::String statusText(const Recorder::Status&) const;
 
-    LiveCamAudioProcessor& processor;
+    DawCamAudioProcessor& processor;
 
     juce::Image preview;
     int previewSerial = -1;
@@ -115,5 +115,5 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tooltips { this, 700 };
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LiveCamAudioProcessorEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DawCamAudioProcessorEditor)
 };

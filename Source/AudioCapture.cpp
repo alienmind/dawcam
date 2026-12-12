@@ -11,7 +11,7 @@ namespace
 }
 
 AudioCapture::AudioCapture()
-    : juce::Thread("LiveCam audio writer")
+    : juce::Thread("DawCam audio writer")
 {
     startThread();
 }

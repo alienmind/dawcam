@@ -12,7 +12,7 @@ namespace
     const juce::Identifier videoQualityProperty { "videoQuality" };  // 0 standard, 1 high, 2 max
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout LiveCamAudioProcessor::createLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout DawCamAudioProcessor::createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID { recId, 1 }, "Rec", false));
@@ -22,11 +22,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout LiveCamAudioProcessor::creat
     return layout;
 }
 
-LiveCamAudioProcessor::LiveCamAudioProcessor()
+DawCamAudioProcessor::DawCamAudioProcessor()
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      parameters(*this, nullptr, "LiveCam", createLayout())
+      parameters(*this, nullptr, "DawCam", createLayout())
 {
     for (auto* id : { recId, autoRecId, followId })
     {
@@ -39,7 +39,7 @@ LiveCamAudioProcessor::LiveCamAudioProcessor()
     // The camera is not touched here: it opens in editorOpened().
 }
 
-LiveCamAudioProcessor::~LiveCamAudioProcessor()
+DawCamAudioProcessor::~DawCamAudioProcessor()
 {
     for (auto* id : { recId, autoRecId, followId })
         parameters.removeParameterListener(id, this);
@@ -47,7 +47,7 @@ LiveCamAudioProcessor::~LiveCamAudioProcessor()
     recorder.shutdown();
 }
 
-void LiveCamAudioProcessor::parameterChanged(const juce::String& id, float value)
+void DawCamAudioProcessor::parameterChanged(const juce::String& id, float value)
 {
     // Can run on the audio thread: only atomics are set here.
     if (id == recId)
@@ -58,21 +58,21 @@ void LiveCamAudioProcessor::parameterChanged(const juce::String& id, float value
         recorder.setFollow(juce::roundToInt(value) == 1 ? Recorder::Follow::play : Recorder::Follow::record);
 }
 
-void LiveCamAudioProcessor::prepareToPlay(double sampleRate, int)
+void DawCamAudioProcessor::prepareToPlay(double sampleRate, int)
 {
     audioCapture.prepare(sampleRate, getMainBusNumInputChannels());
 }
 
-void LiveCamAudioProcessor::releaseResources() {}
+void DawCamAudioProcessor::releaseResources() {}
 
-bool LiveCamAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
+bool DawCamAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
     const auto& in = layouts.getMainInputChannelSet();
     return in == layouts.getMainOutputChannelSet()
         && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
 }
 
-void LiveCamAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void DawCamAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -99,36 +99,36 @@ void LiveCamAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     audioCapture.push(buffer.getArrayOfReadPointers(), channels, buffer.getNumSamples(), hostSample);
 }
 
-juce::AudioProcessorEditor* LiveCamAudioProcessor::createEditor()
+juce::AudioProcessorEditor* DawCamAudioProcessor::createEditor()
 {
-    return new LiveCamAudioProcessorEditor(*this);
+    return new DawCamAudioProcessorEditor(*this);
 }
 
-void LiveCamAudioProcessor::setOutputFolder(const juce::File& folder)
+void DawCamAudioProcessor::setOutputFolder(const juce::File& folder)
 {
     recorder.setFolder(folder);
     recorder.setFollowLiveSet(false);   // a folder chosen by hand wins over the set's folder
 }
 
-void LiveCamAudioProcessor::setFollowLiveSet(bool on)
+void DawCamAudioProcessor::setFollowLiveSet(bool on)
 {
     recorder.setFollowLiveSet(on);
 }
 
-void LiveCamAudioProcessor::selectCamera(const juce::String& name)
+void DawCamAudioProcessor::selectCamera(const juce::String& name)
 {
     selectedCamera = name;
     if (editorIsOpen)
         videoCapture.open(name);
 }
 
-void LiveCamAudioProcessor::setVideoQuality(VideoCapture::Quality q)
+void DawCamAudioProcessor::setVideoQuality(VideoCapture::Quality q)
 {
     videoQuality = q;
     videoCapture.setQuality(q);
 }
 
-void LiveCamAudioProcessor::editorOpened()
+void DawCamAudioProcessor::editorOpened()
 {
     JUCE_ASSERT_MESSAGE_THREAD
     editorIsOpen = true;
@@ -136,7 +136,7 @@ void LiveCamAudioProcessor::editorOpened()
     recorder.setEditorOpen(true);
 }
 
-void LiveCamAudioProcessor::editorClosed()
+void DawCamAudioProcessor::editorClosed()
 {
     JUCE_ASSERT_MESSAGE_THREAD
     editorIsOpen = false;
@@ -149,12 +149,12 @@ void LiveCamAudioProcessor::editorClosed()
             rec->setValueNotifyingHost(0.0f);
 }
 
-juce::String LiveCamAudioProcessor::getSelectedCamera() const
+juce::String DawCamAudioProcessor::getSelectedCamera() const
 {
     return selectedCamera;
 }
 
-void LiveCamAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
+void DawCamAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = parameters.copyState();
     state.setProperty(folderProperty, recorder.getFolder().getFullPathName(), nullptr);
@@ -169,7 +169,7 @@ void LiveCamAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
         copyXmlToBinary(*xml, destData);
 }
 
-void LiveCamAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
+void DawCamAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     const auto xml = getXmlFromBinary(data, sizeInBytes);
     if (xml == nullptr || ! xml->hasTagName(parameters.state.getType()))
@@ -201,5 +201,5 @@ void LiveCamAudioProcessor::setStateInformation(const void* data, int sizeInByte
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new LiveCamAudioProcessor();
+    return new DawCamAudioProcessor();
 }

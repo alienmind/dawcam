@@ -43,7 +43,7 @@ public:
     void setFolder(const juce::File& folder);
     juce::File getFolder() const;
 
-    /** When on (the default), each take goes to <folder of the open Live set>/LiveCam. */
+    /** When on (the default), each take goes to <folder of the open Live set>/DawCam. */
     void setFollowLiveSet(bool on) noexcept { followLiveSet.store(on); }
     bool getFollowLiveSet() const noexcept  { return followLiveSet.load(); }
 
@@ -150,7 +150,7 @@ private:
     Status status;
 
     // Declared last so it is destroyed first, while everything its jobs use still exists.
-    juce::ThreadPool muxPool { juce::ThreadPoolOptions{}.withThreadName("LiveCam mux").withNumberOfThreads(1) };
+    juce::ThreadPool muxPool { juce::ThreadPoolOptions{}.withThreadName("DawCam mux").withNumberOfThreads(1) };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Recorder)
 };

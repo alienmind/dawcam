@@ -4,7 +4,7 @@ namespace TakeFiles
 {
     juce::String baseNameFor(juce::Time time)
     {
-        return "livecam_" + time.formatted("%Y%m%d_%H%M%S");
+        return "dawcam_" + time.formatted("%Y%m%d_%H%M%S");
     }
 
     juce::File uniqueBase(const juce::File& folder, const juce::String& base, const juce::File& previous)
@@ -28,7 +28,7 @@ namespace TakeFiles
 
     juce::File defaultFolder()
     {
-        return juce::File::getSpecialLocation(juce::File::userMoviesDirectory).getChildFile("LiveCam");
+        return juce::File::getSpecialLocation(juce::File::userMoviesDirectory).getChildFile("DawCam");
     }
 
     juce::File videoOnlyFile(const juce::File& base)

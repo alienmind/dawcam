@@ -20,32 +20,32 @@ jobs:
         run: cmake -B build -A x64
 
       - name: Build VST3
-        run: cmake --build build --config Release --target LiveCam_VST3
+        run: cmake --build build --config Release --target DawCam_VST3
 
       - name: Build AAX (experimental, unsigned)
-        run: cmake --build build --config Release --target LiveCam_AAX
+        run: cmake --build build --config Release --target DawCam_AAX
 
       - name: Build tests
-        run: cmake --build build --config Release --target LiveCamTests
+        run: cmake --build build --config Release --target DawCamTests
 
       # No camera on the runner. Media Foundation may also be missing there, so a failure is
       # reported but does not block the release.
       - name: Run tests without video
         continue-on-error: true
-        run: build/LiveCamTests_artefacts/Release/LiveCamTests.exe "${{ runner.temp }}/livecam-tests" --no-video
+        run: build/DawCamTests_artefacts/Release/DawCamTests.exe "${{ runner.temp }}/dawcam-tests" --no-video
 
       - name: Package
         shell: pwsh
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Compress-Archive -Path build/LiveCam_artefacts/Release/VST3/LiveCam.vst3 -DestinationPath "dist/LiveCam-$version-windows-vst3.zip"
-          Compress-Archive -Path build/LiveCam_artefacts/Release/AAX/LiveCam.aaxplugin -DestinationPath "dist/LiveCam-$version-windows-aax-experimental.zip"
+          Compress-Archive -Path build/DawCam_artefacts/Release/VST3/DawCam.vst3 -DestinationPath "dist/DawCam-$version-windows-vst3.zip"
+          Compress-Archive -Path build/DawCam_artefacts/Release/AAX/DawCam.aaxplugin -DestinationPath "dist/DawCam-$version-windows-aax-experimental.zip"
           Get-ChildItem dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: livecam-windows
+          name: dawcam-windows
           path: dist/*.zip
 
       - name: Create release
@@ -55,12 +55,12 @@ jobs:
         shell: pwsh
         run: |
           $notes = @"
-          LiveCam $env:GITHUB_REF_NAME for Windows (x64).
+          DawCam $env:GITHUB_REF_NAME for Windows (x64).
 
-          - **VST3**: unzip and copy ``LiveCam.vst3`` into ``C:\Program Files\Common Files\VST3``.
+          - **VST3**: unzip and copy ``DawCam.vst3`` into ``C:\Program Files\Common Files\VST3``.
           - **AAX (experimental)**: never tested in Pro Tools and not PACE-signed, so it loads only in Pro Tools Developer.
 
           The plugin records the webcam and the audio through it into one MP4. See the README.
           "@
           $zips = (Get-ChildItem dist/*.zip).FullName
-          gh release create $env:GITHUB_REF_NAME @zips --title "LiveCam $env:GITHUB_REF_NAME" --notes $notes
+          gh release create $env:GITHUB_REF_NAME @zips --title "DawCam $env:GITHUB_REF_NAME" --notes $notes

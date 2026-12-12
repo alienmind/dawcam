@@ -1,8 +1,8 @@
 # CLAUDE.md - working rules for agents in this repo
 
-LiveCam is a JUCE audio plugin for the end of a master bus: VST3 on Windows now, macOS
-(VST3/AU) planned, which is why the repo is `livecam`, not `vst3-livecam`. It passes audio through unchanged and
-records the webcam (MP4) and the audio through it (WAV). Read `README.md` for the design. This
+DawCam is a JUCE audio plugin for the end of a master bus: VST3 on Windows now, macOS
+(VST3/AU) planned. It passes audio through unchanged and
+records the webcam (MP4) and the audio through it (WAV). Read `doc/ARCHITECTURE.md` for the design. This
 file is only the house rules, the things not derivable from the code.
 
 ## Hard rules
@@ -22,10 +22,10 @@ file is only the house rules, the things not derivable from the code.
    Do not change thread priorities: it could disturb Live. The audio FIFO holds 30 s so a
    starved writer loses nothing.
    **Takes end as one MP4 with audio.** The camera writes `<base>_video.mp4`; after the take
-   the `LiveCam mux` ThreadPool job (Source/Muxer.cpp) copies its H.264 and encodes the WAV to
+   the `DawCam mux` ThreadPool job (Source/Muxer.cpp) copies its H.264 and encodes the WAV to
    AAC into `<base>.mp4`, aligned by the measured offset, then deletes `_video.mp4`. The WAV
    is always kept. Test a mux on real files without a camera:
-   `LiveCamTests --mux <video.mp4> <take.wav> <offset_s> <out.mp4>`.
+   `DawCamTests --mux <video.mp4> <take.wav> <offset_s> <out.mp4>`.
    **Default folder follows the Live set** via the last `Loading document` line of Live's
    Log.txt (TakeFiles::liveSetFolder). Choosing a folder by hand turns that off.
    **The camera only exists while the editor is on screen.** No constructor, `setStateInformation`
@@ -36,7 +36,7 @@ file is only the house rules, the things not derivable from the code.
    `build/_deps/juce-src/modules/`. The same goes for Media Foundation: check the SDK headers.
 6. **Fail visibly.** An error the user needs goes to the editor's status pill or the take's
    `.log`. `DBG` output does not exist in a Release build.
-7. **Do not install the plugin unasked.** `LIVECAM_COPY_AFTER_BUILD` is OFF by default. Do not
+7. **Do not install the plugin unasked.** `DAWCAM_COPY_AFTER_BUILD` is OFF by default. Do not
    launch Live or the Standalone on the maintainer's machine without asking: the Standalone can
    take the audio interface and the webcam that Live needs.
 
@@ -62,15 +62,15 @@ file is only the house rules, the things not derivable from the code.
 
 ```
 cmake -B build -G "Visual Studio 18 2026" -A x64
-cmake --build build --config Release --target LiveCam_Standalone
-cmake --build build --config Release --target LiveCam_VST3
-cmake --build build --config Release --target LiveCam_AAX         # experimental, unsigned
-cmake --build build --config Release --target LiveCamTests
+cmake --build build --config Release --target DawCam_Standalone
+cmake --build build --config Release --target DawCam_VST3
+cmake --build build --config Release --target DawCam_AAX         # experimental, unsigned
+cmake --build build --config Release --target DawCamTests
 ```
 
 AAX is experimental: never run in Pro Tools, not PACE-signed. Say so wherever it is mentioned.
 
-`LiveCamTests.exe` exercises the take logic and the camera without a host. It opens the
+`DawCamTests.exe` exercises the take logic and the camera without a host. It opens the
 webcam, so ask before running it while Live is open.
 
 If the build fails inside a JUCE header, check the checkout before anything else: run

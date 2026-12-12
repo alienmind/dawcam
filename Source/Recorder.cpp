@@ -28,7 +28,7 @@ namespace
 }
 
 Recorder::Recorder(AudioCapture& a, VideoCapture* v)
-    : juce::Thread("LiveCam control"), audio(a), video(v)
+    : juce::Thread("DawCam control"), audio(a), video(v)
 {
     folder = TakeFiles::defaultFolder();
     status.message = "Ready";
@@ -85,7 +85,7 @@ class Recorder::MuxJob : public juce::ThreadPoolJob
 public:
     MuxJob(Recorder& r, juce::File videoOnlyIn, juce::File wavIn, double offset, juce::File base,
            Muxer::AudioCodec codecIn, bool keepWavIn)
-        : juce::ThreadPoolJob("LiveCam mux " + base.getFileName()), owner(r),
+        : juce::ThreadPoolJob("DawCam mux " + base.getFileName()), owner(r),
           videoOnly(std::move(videoOnlyIn)), wav(std::move(wavIn)), offsetSeconds(offset), baseFile(std::move(base)),
           codec(codecIn), keepWav(keepWavIn)
     {
@@ -487,7 +487,7 @@ bool Recorder::finishIfDone(Take& take)
 void Recorder::writeLog(const Take& take, double audioSeconds, const juce::String& mp4Note)
 {
     juce::StringArray lines;
-    lines.add("LiveCam " LIVECAM_VERSION " take " + take.base.getFileName());
+    lines.add("DawCam " DAWCAM_VERSION " take " + take.base.getFileName());
     lines.add("Started by: " + juce::String(take.automatic ? "host transport (AutoRec)" : "Rec button"));
     lines.add("");
 

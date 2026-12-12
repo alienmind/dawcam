@@ -145,7 +145,7 @@ void AboutPanel::paint(juce::Graphics& g)
 
     g.setColour(juce::Colours::white);
     g.setFont(uiFont(18.0f, true));
-    g.drawText("LiveCam", area.removeFromTop(24), juce::Justification::centred);
+    g.drawText("DawCam", area.removeFromTop(24), juce::Justification::centred);
 
     g.setColour(juce::Colours::white.withAlpha(0.7f));
     g.setFont(uiFont(12.0f));
@@ -158,7 +158,7 @@ void AboutPanel::paint(juce::Graphics& g)
     area.removeFromTop(30);  // link
     g.setColour(juce::Colours::white.withAlpha(0.45f));
     g.setFont(uiFont(11.0f));
-    g.drawText("v" LIVECAM_VERSION " - (c) 2026 AlienMind", area.removeFromTop(16), juce::Justification::centred);
+    g.drawText("v" DAWCAM_VERSION " - (c) 2026 AlienMind", area.removeFromTop(16), juce::Justification::centred);
     g.drawText("VST3, AAX (experimental)   MP4 (H.264 + AAC or ALAC), WAV", area.removeFromTop(16), juce::Justification::centred);
 }
 
@@ -180,7 +180,7 @@ void AboutPanel::resized()
 }
 
 //==============================================================================
-SettingsPanel::SettingsPanel(LiveCamAudioProcessor& p)
+SettingsPanel::SettingsPanel(DawCamAudioProcessor& p)
     : processor(p), closeButton("Close", paintClose)
 {
     saveMp4.setTooltip("On: the camera records and each take ends as one MP4 with video and audio.\n"
@@ -278,7 +278,7 @@ void SettingsPanel::apply()
 }
 
 //==============================================================================
-LiveCamAudioProcessorEditor::LiveCamAudioProcessorEditor(LiveCamAudioProcessor& p)
+DawCamAudioProcessorEditor::DawCamAudioProcessorEditor(DawCamAudioProcessor& p)
     : AudioProcessorEditor(&p),
       processor(p),
       switchButton("Switch camera", paintSwitch),
@@ -320,11 +320,11 @@ LiveCamAudioProcessorEditor::LiveCamAudioProcessorEditor(LiveCamAudioProcessor& 
     addAndMakeVisible(recButton);
 
     recAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        processor.parameters, LiveCamAudioProcessor::recId, recButton);
+        processor.parameters, DawCamAudioProcessor::recId, recButton);
     autoRecAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        processor.parameters, LiveCamAudioProcessor::autoRecId, autoRecToggle);
+        processor.parameters, DawCamAudioProcessor::autoRecId, autoRecToggle);
     followAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-        processor.parameters, LiveCamAudioProcessor::followId, followBox);
+        processor.parameters, DawCamAudioProcessor::followId, followBox);
 
     settingsButton.setTooltip("Settings");
     settingsButton.onClick = [this]
@@ -334,7 +334,7 @@ LiveCamAudioProcessorEditor::LiveCamAudioProcessorEditor(LiveCamAudioProcessor& 
     };
     addAndMakeVisible(settingsButton);
 
-    aboutButton.setTooltip("About LiveCam");
+    aboutButton.setTooltip("About DawCam");
     aboutButton.onClick = [this] { about.setVisible(true); };
     addAndMakeVisible(aboutButton);
 
@@ -355,13 +355,13 @@ LiveCamAudioProcessorEditor::LiveCamAudioProcessorEditor(LiveCamAudioProcessor& 
     startTimerHz(timerHz);
 }
 
-LiveCamAudioProcessorEditor::~LiveCamAudioProcessorEditor()
+DawCamAudioProcessorEditor::~DawCamAudioProcessorEditor()
 {
     processor.editorClosed();
     processor.videoCapture.setPreviewWanted(false);
 }
 
-juce::String LiveCamAudioProcessorEditor::statusText(const Recorder::Status& s) const
+juce::String DawCamAudioProcessorEditor::statusText(const Recorder::Status& s) const
 {
     if (s.recording)
         return s.automatic ? "REC (AutoRec)" : "REC";
@@ -369,17 +369,17 @@ juce::String LiveCamAudioProcessorEditor::statusText(const Recorder::Status& s) 
     if (s.message != "Ready")
         return s.message;
 
-    if (processor.parameters.getRawParameterValue(LiveCamAudioProcessor::autoRecId)->load() < 0.5f)
+    if (processor.parameters.getRawParameterValue(DawCamAudioProcessor::autoRecId)->load() < 0.5f)
         return "Ready";
 
     if (! s.hasPlayHead)
         return "Ready - no host transport, use Rec";
 
-    const auto followPlay = juce::roundToInt(processor.parameters.getRawParameterValue(LiveCamAudioProcessor::followId)->load()) == 1;
+    const auto followPlay = juce::roundToInt(processor.parameters.getRawParameterValue(DawCamAudioProcessor::followId)->load()) == 1;
     return followPlay ? "Ready - AutoRec starts on Play" : "Ready - AutoRec starts on host Record";
 }
 
-void LiveCamAudioProcessorEditor::timerCallback()
+void DawCamAudioProcessorEditor::timerCallback()
 {
     bool needsRepaint = false;
 
@@ -417,7 +417,7 @@ void LiveCamAudioProcessorEditor::timerCallback()
     cameraLabel.setEnabled(! status.recording);
     folderButton.setEnabled(! status.recording);
     folderButton.setTooltip(processor.recorder.getFollowLiveSet()
-                                ? juce::String("Output: <Live set folder>/LiveCam (falls back to ")
+                                ? juce::String("Output: <Live set folder>/DawCam (falls back to ")
                                       + processor.recorder.getFolder().getFullPathName() + ")"
                                 : "Output folder: " + processor.recorder.getFolder().getFullPathName());
 
@@ -425,7 +425,7 @@ void LiveCamAudioProcessorEditor::timerCallback()
         repaint();
 }
 
-void LiveCamAudioProcessorEditor::paint(juce::Graphics& g)
+void DawCamAudioProcessorEditor::paint(juce::Graphics& g)
 {
     const auto bounds = getLocalBounds();
     g.fillAll(juce::Colour(0xff0b0b0d));
@@ -463,7 +463,7 @@ void LiveCamAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(juce::Colours::white);
     g.setFont(uiFont(13.0f, true));
-    g.drawText("LiveCam", titleArea, juce::Justification::centredLeft);
+    g.drawText("DawCam", titleArea, juce::Justification::centredLeft);
 
     // Status pill: a state dot and a short message.
     if (! statusArea.isEmpty())
@@ -492,7 +492,7 @@ void LiveCamAudioProcessorEditor::paint(juce::Graphics& g)
     }
 }
 
-void LiveCamAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
+void DawCamAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
 {
     if (status.recording && ! about.isVisible() && ! settings.isVisible())
     {
@@ -501,7 +501,7 @@ void LiveCamAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
     }
 }
 
-void LiveCamAudioProcessorEditor::resized()
+void DawCamAudioProcessorEditor::resized()
 {
     auto bounds = getLocalBounds();
 
@@ -530,24 +530,24 @@ void LiveCamAudioProcessorEditor::resized()
     settings.setBounds(getLocalBounds());
 }
 
-void LiveCamAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)
+void DawCamAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)
 {
     if (e.eventComponent == this && titleArea.contains(e.getPosition()))
         about.setVisible(true);
 }
 
-void LiveCamAudioProcessorEditor::mouseUp(const juce::MouseEvent& e)
+void DawCamAudioProcessorEditor::mouseUp(const juce::MouseEvent& e)
 {
     if (e.eventComponent == &cameraLabel && cameraLabel.isEnabled() && ! e.mouseWasDraggedSinceMouseDown())
         showCameraMenu();
 }
 
-void LiveCamAudioProcessorEditor::chooseFolder()
+void DawCamAudioProcessorEditor::chooseFolder()
 {
     juce::PopupMenu menu;
     const bool following = processor.recorder.getFollowLiveSet();
     const auto setFolder = processor.recorder.resolveFolder();
-    menu.addItem(1, "Next to the Live set (" + (following ? setFolder.getFullPathName() : juce::String("<set>/LiveCam")) + ")", true, following);
+    menu.addItem(1, "Next to the Live set (" + (following ? setFolder.getFullPathName() : juce::String("<set>/DawCam")) + ")", true, following);
     menu.addItem(2, "Choose a folder...", true, ! following);
     menu.addSeparator();
     menu.addItem(3, "Show the folder");
@@ -568,9 +568,9 @@ void LiveCamAudioProcessorEditor::chooseFolder()
                        });
 }
 
-void LiveCamAudioProcessorEditor::launchFolderChooser()
+void DawCamAudioProcessorEditor::launchFolderChooser()
 {
-    chooser = std::make_unique<juce::FileChooser>("Choose the LiveCam output folder", processor.recorder.getFolder());
+    chooser = std::make_unique<juce::FileChooser>("Choose the DawCam output folder", processor.recorder.getFolder());
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                          [this](const juce::FileChooser& fc)
                          {
@@ -580,7 +580,7 @@ void LiveCamAudioProcessorEditor::launchFolderChooser()
                          });
 }
 
-void LiveCamAudioProcessorEditor::showCameraMenu()
+void DawCamAudioProcessorEditor::showCameraMenu()
 {
     processor.videoCapture.refreshDevices();
     const auto names = processor.videoCapture.getDeviceNames();
@@ -592,14 +592,14 @@ void LiveCamAudioProcessorEditor::showCameraMenu()
         menu.addItem(-1, "No camera found", false, false);
 
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&cameraLabel),
-                       [safe = juce::Component::SafePointer<LiveCamAudioProcessorEditor>(this), names](int result)
+                       [safe = juce::Component::SafePointer<DawCamAudioProcessorEditor>(this), names](int result)
                        {
                            if (safe != nullptr && result > 0 && result <= names.size())
                                safe->processor.selectCamera(names[result - 1]);
                        });
 }
 
-void LiveCamAudioProcessorEditor::nextCamera()
+void DawCamAudioProcessorEditor::nextCamera()
 {
     const auto names = processor.videoCapture.getDeviceNames();
     if (names.size() < 2)
