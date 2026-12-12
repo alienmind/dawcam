@@ -21,6 +21,8 @@ records video only.
 
 Get the latest build from the [Releases](https://github.com/alienmind/dawcam/releases) page
 and unzip `DawCam.vst3` into `C:\Program Files\Common Files\VST3`.
+A setup `.exe` that does this, and can install the Standalone, is new and untested: see
+[installer/README.md](installer/README.md).
 
 macOS (universal, Apple Silicon and Intel): copy `DawCam.vst3` into
 `~/Library/Audio/Plug-Ins/VST3` and `DawCam.component` into

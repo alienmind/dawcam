@@ -1,11 +1,12 @@
-# Builds Windows (VST3, experimental AAX) and macOS (VST3, AU, Standalone, experimental AAX)
-# and attaches them to one GitHub release. Runs on a pushed tag v*, or by hand (then it only
-# uploads the zips as workflow artifacts).
+# Builds Windows (installer, VST3, Standalone, experimental AAX) and macOS (pkg installer,
+# VST3, AU, Standalone, experimental AAX) and attaches them to one GitHub release. Runs on a
+# pushed tag v*. A push to main, or a run by hand, only uploads workflow artifacts.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +27,9 @@ jobs:
       - name: Build AAX (experimental, unsigned)
         run: cmake --build build --config Release --target DawCam_AAX
 
+      - name: Build Standalone
+        run: cmake --build build --config Release --target DawCam_Standalone
+
       - name: Build tests
         run: cmake --build build --config Release --target DawCamTests
 
@@ -42,12 +46,28 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path build/DawCam_artefacts/Release/VST3/DawCam.vst3 -DestinationPath "dist/DawCam-$version-windows-vst3.zip"
           Compress-Archive -Path build/DawCam_artefacts/Release/AAX/DawCam.aaxplugin -DestinationPath "dist/DawCam-$version-windows-aax-experimental.zip"
+          Compress-Archive -Path build/DawCam_artefacts/Release/Standalone/DawCam.exe -DestinationPath "dist/DawCam-$version-windows-standalone.zip"
+          Get-ChildItem dist
+
+      # Inno Setup 6 is preinstalled on windows-latest (Windows Server 2025 image readme lists
+      # InnoSetup 6.7.1). The step may fail without blocking the zips: the installer is new.
+      - name: Installer
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "dev-$($env:GITHUB_SHA.Substring(0,7))" }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc -ErrorAction Stop).Source }
+          & $iscc "/DAppVersion=$version" "/DOutDir=$PWD\dist" installer\windows\DawCam.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist
 
       - uses: actions/upload-artifact@v4
         with:
           name: dawcam-windows
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.exe
 
   macos:
     runs-on: macos-latest
@@ -103,10 +123,20 @@ jobs:
           ditto -c -k --keepParent "$a/AAX/DawCam.aaxplugin" "dist/DawCam-$version-macos-aax-experimental.zip"
           ls -l dist
 
+      # Unsigned pkg: Gatekeeper blocks it until the user allows it (see installer/README.md).
+      - name: Installer
+        continue-on-error: true
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA:0:7}"; fi
+          sh installer/macos/build-pkg.sh "$version" build/DawCam_artefacts/Release dist
+          ls -l dist
+
       - uses: actions/upload-artifact@v4
         with:
           name: dawcam-macos
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.pkg
 
   release:
     if: github.ref_type == 'tag'
@@ -126,11 +156,14 @@ jobs:
           DAWCam $GITHUB_REF_NAME for Windows (x64) and macOS (universal: Apple Silicon and Intel).
 
           **Windows**
-          - **VST3**: unzip and copy \`DawCam.vst3\` into \`C:\Program Files\Common Files\VST3\`.
+          - **Installer**: run \`DawCam-$GITHUB_REF_NAME-windows-setup.exe\`. All users or only for me. It is not code signed, so SmartScreen warns first (More info, Run anyway).
+          - **VST3**: or unzip and copy \`DawCam.vst3\` into \`C:\Program Files\Common Files\VST3\`.
+          - **Standalone**: \`DawCam.exe\`. No play head, so AutoRec never fires: use Rec.
           - The plugin records the webcam and the audio through it into one MP4.
 
           **macOS (audio only for now)**
-          - **VST3 and AU**: unzip and copy \`DawCam.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\` and \`DawCam.component\` into \`~/Library/Audio/Plug-Ins/Components\`.
+          - **Installer**: \`DawCam-$GITHUB_REF_NAME-macos.pkg\`. Not signed or notarized: right-click it, Open, then Open again (or allow it in System Settings > Privacy & Security).
+          - **VST3 and AU**: or unzip and copy \`DawCam.vst3\` into \`~/Library/Audio/Plug-Ins/VST3\` and \`DawCam.component\` into \`~/Library/Audio/Plug-Ins/Components\`.
           - **Standalone**: \`DawCam.app\`.
           - macOS records **no video yet**: the plugin passes audio through and records it to WAV only.
           - The bundles are **not signed with a Developer ID and not notarized** (ad-hoc signature only). macOS will block them. After copying, run for each bundle:
@@ -145,4 +178,6 @@ jobs:
           # A tag with a suffix (v0.6.0-beta1) is a pre-release, so it never becomes "Latest".
           PRE=""
           case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/*.zip $PRE --repo "$GITHUB_REPOSITORY" --title "DAWCam $GITHUB_REF_NAME" --notes-file notes.md
+          # An installer step may have failed without blocking the zips: attach what exists.
+          files=$(ls dist/*.zip dist/*.exe dist/*.pkg 2>/dev/null)
+          gh release create "$GITHUB_REF_NAME" $files $PRE --repo "$GITHUB_REPOSITORY" --title "DAWCam $GITHUB_REF_NAME" --notes-file notes.md
