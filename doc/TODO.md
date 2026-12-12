@@ -1,5 +1,9 @@
 # TODO
 
+- Remember the last chosen camera globally (a `juce::PropertiesFile` in the user's app data),
+  and use it when a set has none saved: a new set or a new instance opens the first camera,
+  usually the built-in one. The per-set camera (`cameraProperty`) still wins.
+
 - Test in Live (see the checks in the last report): load, pass-through null test, AutoRec on
   Arrangement Record, Session record, count-in, punch in, sample rate change, project reload.
 - Show the engine's dropped frame count (`EngineMailbox::droppedFrames`) in the take's .log.

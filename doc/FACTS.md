@@ -71,7 +71,37 @@ memory frames.
 Response: capture moved to `IMFCaptureEngine` with a D3D11 device manager (GPU frames).
 2026-12-12, the maintainer tested it in Live: the Logitech C925e and then the same built-in
 Intel camera previewed and recorded without any crash. The USB-only guard added in between
-was then removed.
+was then removed. The next section puts this conclusion in doubt.
+
+## Windows crash with the Logitech C925e (2026-12-12 20:42)
+
+Machine: Lenovo Yoga Slim 9, Core Ultra 7 258V, Intel Arc 140V driver 32.0.101.8860,
+Windows 11 Insider build 26300. Installed VST3 v0.6.0 (capture engine, GPU frames), editor open
+on the Logitech C925e, not the built-in camera. Live was playing; the maintainer worked on Push 3.
+
+- AutoRec made 7 takes in 3.5 min, several 1 to 2 s long. The last one was muxed at
+  20:42:04, then Windows bugchecked: 0x1000007E SYSTEM_THREAD_EXCEPTION_NOT_HANDLED in the
+  System process, `nt!ExAcquireResourceExclusiveLite` from `Ntfs!NtfsMcbCleanupLruQueue`.
+  No partial or orphan take files were left.
+- 5 bugchecks in 31 h with 5 codes (0x0, 0x34, 0x3B, 0x13A, 0x7E), none before 2026-12-11.
+  All 4 minidumps analysed (cdb, Microsoft symbols) stop in NTFS, the filter manager or the
+  kernel heap. None has a camera, graphics or DAWCam frame.
+- The Windows component store has reported corruption since 2026-12-06.
+- Third-party kernel drivers loaded at the crash include `RFDriveFs2.sys` (RaiDrive, a
+  file system driver, 2024-04-30), Citrix `ctxusbmon.sys`, MIDI drivers (`bomebus`,
+  `teVirtualMIDI64`, `vipromidi`), `AbletonAudio`, `umc_audio`, `rtu53cx22x64`. No new driver
+  service since 2026-12-07 (Intel Graphics Software).
+- `Get-PhysicalDisk`: both SSDs (Samsung MZAL81T0HDLB, Crucial CT1000P3) report Healthy.
+
+So the crashes go on with GPU frames and with a USB camera. The damage is in file system
+structures each time, and a user-mode plugin cannot write kernel memory: the writer is a
+kernel driver (a file system filter such as RaiDrive is the first suspect) or bad memory.
+DAWCam's disk activity (WAV, MP4, mux, many short takes) may expose it, as any file I/O would.
+Still to check: Windows Memory Diagnostic, `chkdsk C: /scan`, `fltmc filters`.
+
+Response in DAWCam: AutoRec holds a take for 3 s after the transport stops, so stop and play
+bursts make one take instead of many, and `%APPDATA%\DawCam\session.log` records each event,
+flushed to disk, so the next crash shows what DAWCam did last.
 
 ## Synthetic mux test (2026-12-12)
 
