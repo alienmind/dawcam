@@ -1,0 +1,84 @@
+# DawCam
+
+![DawCam](doc/logo.jpg)
+
+Audio plugin that records your webcam together with the audio passing through it. Put it at
+the end of the master bus. The audio goes through unchanged, with zero added latency, and each
+take is saved as one MP4:
+
+```
+dawcam_YYYYMMDD_HHMMSS.mp4   video (H.264, up to 1920x1080) with the audio (AAC or lossless ALAC)
+```
+
+VST3 on Windows. AAX is experimental. macOS is planned. Tested in Ableton Live 12 with a USB
+webcam and a built-in laptop camera.
+
+DawCam is the successor of [m4l-livecam](https://github.com/alienmind/m4l-livecam), which
+records video only.
+
+## Download
+
+Get the latest build from the [Releases](https://github.com/alienmind/dawcam/releases) page
+and unzip `DawCam.vst3` into `C:\Program Files\Common Files\VST3`.
+
+The AAX zip is experimental: it has never run in Pro Tools and is not PACE-signed, so only
+Pro Tools Developer can load it.
+
+## Using it
+
+- **Camera**: click the camera name at the top right to pick a camera. The arrow next to it
+  switches to the next one.
+- **Folder**: the folder button at the bottom left. In Ableton Live takes go to
+  `<folder of the open set>\DawCam`, elsewhere to `Videos\DawCam`.
+- **Rec**: manual start and stop.
+- **AutoRec**: recording follows the host. `Play` (default) records whenever the host plays.
+  `Record` records while the host plays and records.
+- **Settings** (gear icon):
+  - `Save the MP4 (video + audio)`: on by default. Off records audio only.
+  - `Keep the lossless audio (WAV + log)`: off by default. Also keeps a 32-bit float WAV and
+    a `.log` with formats, lengths and the measured A/V offset.
+  - `Video quality`: Standard, High (default) or Max.
+  - `MP4 audio`: AAC 192 kbit/s (default, plays everywhere) or lossless ALAC 24-bit.
+- **About**: the `?` icon.
+
+Camera, folder and settings are saved with the project. Rec, AutoRec and the follow mode can
+be automated.
+
+A red ring shows while recording. The status pill says Ready, REC, Saved, or the error. Takes
+shorter than 1 second are deleted.
+
+## Known limitations
+
+- **The plugin window must stay open to record.** The camera opens with the window and is
+  released when it closes. Nothing records in the background.
+- Windows only. On other platforms it builds but records no video.
+- Sync is measured, not sample accurate: in tests the video started -65 to +100 ms from the
+  audio, and the MP4 is aligned with that measured offset.
+- One DawCam instance per camera.
+- Capture is capped at 1920x1080. In dim light many cameras drop to 20 to 24 fps.
+
+## Building
+
+Visual Studio 2026 with "Desktop development with C++", CMake 4.2 or later, Git.
+
+```
+cmake -B build -G "Visual Studio 18 2026" -A x64
+cmake --build build --config Release --target DawCam_VST3
+cmake --build build --config Release --target DawCam_AAX         # experimental
+cmake --build build --config Release --target DawCam_Standalone
+cmake --build build --config Release --target DawCamTests
+```
+
+The first configure clones JUCE 8.0.4. Plugins land in `build\DawCam_artefacts\Release\`.
+They are not installed unless you configure with `-DDAWCAM_COPY_AFTER_BUILD=ON`.
+
+`DawCamTests.exe [folder] [--no-video]` runs the capture code without a host. Pushing a tag
+`v*` builds a GitHub release.
+
+How it works: [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md). Measurements:
+[doc/FACTS.md](doc/FACTS.md).
+
+## License
+
+[MIT](LICENSE). JUCE is used under its AGPLv3 option. Distributing binaries brings in AGPLv3
+obligations.
