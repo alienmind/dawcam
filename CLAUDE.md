@@ -28,10 +28,13 @@ file is only the house rules, the things not derivable from the code.
    `DawCamTests --mux <video.mp4> <take.wav> <offset_s> <out.mp4>`.
    **Default folder follows the Live set** via the last `Loading document` line of Live's
    Log.txt (TakeFiles::liveSetFolder). Choosing a folder by hand turns that off.
-   **The camera only exists while the editor is on screen.** No constructor, `setStateInformation`
-   or `prepareToPlay` may open the camera or start the camera thread. `editorOpened()` starts it,
-   `editorClosed()` finalizes any take, releases the camera and stops the thread. The Recorder
-   refuses to record while the editor is closed: the plugin never records in the background.
+   **The camera only exists while the editor is on screen, or during a background AutoRec take.**
+   No constructor, `setStateInformation` or `prepareToPlay` may open the camera or start the
+   camera thread. `editorOpened()` starts it, `editorClosed()` finalizes any take, releases the
+   camera and stops the thread. The one exception is opt-in: Settings > "AutoRec with the window
+   closed" (off by default). Then the processor's message-thread timer opens the camera when
+   AutoRec wants a take and a take folder was chosen (by hand, or a saved Live set), and closes
+   it 3 s after the take. Rec never records with the editor closed.
 5. **Never invent a JUCE API name or behaviour.** Read the pinned source in
    `build/_deps/juce-src/modules/`. The same goes for Media Foundation: check the SDK headers.
 6. **Fail visibly.** An error the user needs goes to the editor's status pill or the take's

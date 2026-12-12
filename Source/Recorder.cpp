@@ -73,6 +73,19 @@ juce::File Recorder::resolveFolder() const
     return getFolder();
 }
 
+bool Recorder::hasChosenFolder() const
+{
+    // setOutputFolder turns following off, so a fixed folder was chosen by hand.
+    if (! followLiveSet.load())
+        return true;
+    return hostIsLive.load() && TakeFiles::liveSetFolder() != juce::File();
+}
+
+void Recorder::reportBackgroundRefused()
+{
+    setMessage("AutoRec did not record with the window closed: choose a take folder or save the Live set", true);
+}
+
 juce::File Recorder::getLastTakeFolder() const
 {
     const juce::ScopedLock sl(stateLock);
@@ -192,13 +205,21 @@ bool Recorder::wantRecording(bool& automatic) const
 {
     automatic = false;
 
-    // Never record in the background: the plugin window must be open.
-    if (! editorOpen.load())
+    // With the window closed only AutoRec records, and only once the processor opened the
+    // camera for it (Settings > record with the window closed).
+    const bool open = editorOpen.load();
+    if (! open && ! backgroundActive.load())
         return false;
 
-    if (manual.load())
+    if (open && manual.load())
         return true;
 
+    automatic = autoRecWantsTake();
+    return automatic;
+}
+
+bool Recorder::autoRecWantsTake() const noexcept
+{
     if (! autoRec.load())
         return false;
 
@@ -210,9 +231,7 @@ bool Recorder::wantRecording(bool& automatic) const
     const bool recording = (bits & transportRecording) != 0;
 
     // Follow::record needs both: some hosts keep the record flag set while stopped.
-    const bool want = (Follow) follow.load() == Follow::record ? (playing && recording) : playing;
-    automatic = want;
-    return want;
+    return (Follow) follow.load() == Follow::record ? (playing && recording) : playing;
 }
 
 void Recorder::run()

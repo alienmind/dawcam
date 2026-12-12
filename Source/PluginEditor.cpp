@@ -189,7 +189,11 @@ SettingsPanel::SettingsPanel(DawCamAudioProcessor& p)
                             ".log (formats, the measured A/V offset, errors) next to the MP4.\n"
                             "Off: both are deleted once the MP4 is built. They are kept anyway when the MP4 "
                             "is off or its audio could not be added.");
-    for (auto* t : { &saveMp4, &keepLossless })
+    recordInBackground.setTooltip("On: AutoRec also records while this window is closed. The camera opens when "
+                                  "the take starts and closes a few seconds after it ends.\n"
+                                  "Only when a take folder is set: one chosen by hand, or the folder of a saved "
+                                  "Live set. Rec still needs the window open.");
+    for (auto* t : { &saveMp4, &keepLossless, &recordInBackground })
     {
         t->setColour(juce::ToggleButton::textColourId, juce::Colours::white.withAlpha(0.9f));
         t->setColour(juce::ToggleButton::tickColourId, juce::Colours::white);
@@ -250,6 +254,7 @@ void SettingsPanel::resized()
     quality.setBounds(116, 104, w - 100, 24);
     audioLabel.setBounds(16, 134, 100, 24);
     mp4Audio.setBounds(116, 134, w - 100, 24);
+    recordInBackground.setBounds(16, 168, w, 24);
 }
 
 void SettingsPanel::refresh()
@@ -259,6 +264,7 @@ void SettingsPanel::refresh()
     keepLossless.setToggleState(processor.recorder.getKeepLosslessAudio() || ! mp4, juce::dontSendNotification);
     quality.setSelectedId((int) processor.getVideoQuality() + 1, juce::dontSendNotification);
     mp4Audio.setSelectedId(processor.recorder.getMp4AudioCodec() == Muxer::AudioCodec::alac ? 2 : 1, juce::dontSendNotification);
+    recordInBackground.setToggleState(processor.recorder.getRecordInBackground(), juce::dontSendNotification);
 
     // Without the MP4 the WAV is the only copy, and the MP4 options do not apply.
     keepLossless.setEnabled(mp4);
@@ -274,6 +280,7 @@ void SettingsPanel::apply()
         processor.recorder.setKeepLosslessAudio(keepLossless.getToggleState());
     processor.setVideoQuality((VideoCapture::Quality) juce::jlimit(0, 2, quality.getSelectedId() - 1));
     processor.recorder.setMp4AudioCodec(mp4Audio.getSelectedId() == 2 ? Muxer::AudioCodec::alac : Muxer::AudioCodec::aac);
+    processor.recorder.setRecordInBackground(recordInBackground.getToggleState());
     refresh();
 }
 

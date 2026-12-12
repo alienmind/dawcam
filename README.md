@@ -7,7 +7,7 @@ the end of the master bus. The audio goes through unchanged, with zero added lat
 take is saved as one MP4:
 
 ```
-dawcam_YYYYMMDD_HHMMSS.mp4   video (H.264, up to 1920x1080) with the audio (AAC or lossless ALAC)
+dawcam_YYYYMMDD_HHMMSS.mp4   video (H.264, up to 3840x2160) with the audio (AAC or lossless ALAC)
 ```
 
 VST3 on Windows. AAX is experimental. Tested in Ableton Live 12 with a USB webcam and a
@@ -59,14 +59,17 @@ shorter than 1 second are deleted.
 
 ## Known limitations
 
-- **The plugin window must stay open to record.** The camera opens with the window and is
-  released when it closes. Nothing records in the background.
+- **The plugin window must stay open to record**, unless Settings > "AutoRec with the window
+  closed" is on (off by default). Then AutoRec also records with the window closed, if a take
+  folder is set (chosen by hand, or a saved Live set). The camera opens when the take starts,
+  so the video starts about a second after the audio, and closes 3 s after it ends.
 - Video on Windows only. The macOS build records audio (WAV) only, is unsigned, and was
   only compiled in CI, never run on a Mac.
 - Sync is measured, not sample accurate: in tests the video started -65 to +100 ms from the
   audio, and the MP4 is aligned with that measured offset.
 - One DAWCam instance per camera.
-- Capture is capped at 1920x1080. In dim light many cameras drop to 20 to 24 fps.
+- Capture is capped at 3840x2160. Above 1920x1080 the preview updates 10 times a second.
+  In dim light many cameras drop to 20 to 24 fps.
 
 ## Building
 
