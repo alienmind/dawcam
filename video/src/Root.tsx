@@ -4,6 +4,7 @@ import script from '../script.json';
 import { Promo, type Cue, type PromoProps, type SceneData } from './Promo';
 
 const AIR = 0.7; // seconds of picture after each line
+const VOICE_DELAY = 0.3; // seconds of picture before a line, unless the scene sets voiceDelay
 const CLOSE_AIR = 2.6; // the end card stays this long after its line
 
 async function json<T>(path: string): Promise<T> {
@@ -32,7 +33,9 @@ const promoMetadata = async () => {
   const last = script.scenes.length - 1;
   const scenes: SceneData[] = script.scenes.map((s, i) => {
     const voiceSeconds = voice[s.id] ?? 0;
-    const seconds = Math.max('seconds' in s ? (s.seconds as number) : 0, voiceSeconds + (i === last ? CLOSE_AIR : AIR));
+    const pause = ('break' in s ? s.break : null) as SceneData['pause'];
+    const voiceDelay = 'voiceDelay' in s ? (s.voiceDelay as number) : VOICE_DELAY;
+    const seconds = Math.max('seconds' in s ? (s.seconds as number) : 0, voiceDelay + voiceSeconds + (pause?.seconds ?? 0) + (i === last ? CLOSE_AIR : AIR));
     const frames = Math.round(seconds * config.fps);
     const scene: SceneData = {
       id: s.id,
@@ -41,6 +44,8 @@ const promoMetadata = async () => {
       from,
       frames,
       voiceSeconds,
+      voiceDelay,
+      pause,
       overlay: s.overlay as SceneData['overlay'],
       zoom: ('zoom' in s ? s.zoom : null) as SceneData['zoom'],
     };

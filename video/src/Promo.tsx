@@ -1,6 +1,6 @@
-// The promo (video/script.json): an existing performance video under the whole ad, its sound as the music
-// bed stepping back while the voice speaks, and a drawn DAWCam window, captions and an end card over it.
-// A later recorded version (doc/VIDEO.md) could bring a real plugin window and a DAWCam take instead.
+// The promo (video/script.json): a screen capture of the host on a black desktop (source/daw.mp4). DAWCam is
+// dropped on the master bus and its window opens. Its preview shows a real USB camera take (source/push.mp4), then,
+// after the camera menu, the performance video; Play starts the performance's music. Captions and cards on top.
 import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 import config from '../video.config.json';
 
@@ -17,29 +17,34 @@ export interface SceneData {
   from: number;
   frames: number;
   voiceSeconds: number;
+  /** Seconds of picture before the line starts. */
+  voiceDelay: number;
+  /** A silence cut into the voice at `at` seconds of it. */
+  pause: { at: number; seconds: number } | null;
   overlay: Overlay;
-  /** Centre x, centre y (0..1 of the picture), scale at the start, scale at the end. */
   zoom: [number, number, number, number] | null;
 }
 
 // A type alias, not an interface: Remotion wants props assignable to Record<string, unknown>.
 export type PromoProps = {
   scenes: SceneData[];
-  /** Seconds into the performance where the ad starts. */
+  /** Seconds into the performance where the music starts, on Play. */
   performanceStart: number;
 };
 
-const VOICE_DELAY = 0.3; // seconds of picture before a line starts
-// The performance's level: up where nobody speaks, down under the voice, with 0.25 s ramps.
-const MUSIC = { open: 0.85, underVoice: 0.18 };
+/**
+ * Music gains. Measured: the performance's music is about -9.6 dBFS RMS, the voice about -16.5. `alone` puts the
+ * music near -18, `underVoice` about 15 dB under the voice, `hit` is the moment Play starts it.
+ */
+const MUSIC = { alone: 0.38, underVoice: 0.08, hit: 0.5 };
+/** The intro bed before Play, tmp/background.wav: measured -30 dBFS RMS, left there alone and ducked about 7 dB under the voice. */
+const BED = { src: 'source/background.wav', alone: 1.0, underVoice: 0.45, fadeOut: 0.3 };
+const DUCK_ATTACK = 0.15; // seconds: the music is down before the first word
+const DUCK_RELEASE = 0.45;
 const FONT = 'Inter, "Segoe UI", system-ui, sans-serif';
 const ACCENT = '#ff3b4f';
-const TAKE_NAME = 'dawcam_20261212_214500';
+const TAKE_NAME = 'dawcam_20261212_201632'; // as the screen capture shows it
 
-/**
- * True in a portrait frame (the 1080x1920 cut for Instagram Reels, Stories and Shorts). There the app's own buttons
- * and text cover about the top 250 px and the bottom 400 px, so captions and cards stay between.
- */
 const useVertical = () => {
   const { width, height } = useVideoConfig();
   return height > width;
@@ -48,84 +53,164 @@ const useVertical = () => {
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' } as const;
 
+// ---------------------------------------------------------------------------------------------------------------
+// The screen capture: 1920x1080, 60 fps, the host window in its left 930 px. All times and pixels below are the
+// capture's, measured frame by frame (tmp/track). Its title bar, which names the host, is never inside a crop.
+// ---------------------------------------------------------------------------------------------------------------
+const CAPTURE = 'source/daw.mp4';
+const PUSH = 'source/push.mp4'; // a real DAWCam take from the USB camera
+const PUSH_FROM = 5; // seconds into it
+const T = {
+  windowOpens: 5.45,
+  settings: [7.7, 9.68] as const, // the Settings page covers the preview: no overlay
+  menu: [11.317, 12.183] as const, // the camera menu is open; the switch is when it closes
+  builtIn: [9.68, 14.0] as const, // the built-in camera's bright picture
+  rec: 17.033,
+  stop: 25.0,
+};
+/** The DAWCam window's title bar: [capture time from which it holds, right end x, top y]. */
+const WINDOW: [number, number, number][] = [
+  [0, 533, 73], [14.383, 541, 75], [14.4, 549, 81], [14.417, 561, 95], [14.433, 567, 101], [14.5, 572, 107],
+  [14.517, 595, 152], [14.533, 597, 161], [14.55, 600, 173], [14.567, 603, 184], [14.583, 604, 192],
+  [14.6, 604, 196], [14.617, 604, 200], [14.633, 605, 206], [14.65, 604, 213], [14.667, 604, 217],
+  [14.683, 606, 233], [14.7, 606, 238], [14.717, 609, 250], [14.733, 610, 254], [14.75, 610, 259],
+  [14.767, 610, 260], [14.783, 612, 267], [14.8, 612, 269], [14.817, 612, 275], [14.967, 613, 276],
+  [14.983, 614, 276],
+];
+/** The camera preview inside the window at capture time t: x, y, w, h. */
+const previewAt = (t: number) => {
+  let k = WINDOW[0];
+  for (const w of WINDOW) if (w[0] <= t + 0.001) k = w;
+  return { x: k[1] - 477, y: k[2] + 30, w: 478, h: 299 };
+};
+const HEADER = 30; // the preview's top strip: name, camera, icons, drawn over the picture
+const HEADER_IMAGE = 'source/header.png';
+const FOOTER = 36; // the bottom bar: status pill, AutoRec, Rec
+const MENU = { x: 180, y: 132, w: 224, h: 51 };
+
+/** Which part of the capture each shot shows, eased from `crop[0]` to `crop[1]` (x, y, w, h; w/h = 1.45). */
+type Box = [number, number, number, number];
+type Shot = { parts: [number, number][]; rate: number; crop: [Box, Box]; overlay: boolean };
+const FULL: Box = [0, 30, 928, 640];
+const WIN: Box = [60, 150, 800, 552];
+const CLOSE: Box = [110, 250, 560, 386];
+// Part starts are whole 30 fps frames, so the capture time computed below is the frame Remotion shows.
+const SHOTS: Partial<Record<Overlay, Shot>> = {
+  // The drag from the browser onto the master bus; the window opens on the USB camera.
+  insert: { parts: [[0.2, 99]], rate: 1, crop: [FULL, FULL], overlay: true },
+  // The camera menu and the switch, then the window moved, Play, REC.
+  rec: { parts: [[10.9, 1.5], [422 / 30, 99]], rate: 1, crop: [FULL, WIN], overlay: true },
+  // Recording: in close on the window, the host around it slowed down.
+  none: { parts: [[663 / 30, 99]], rate: 0.3, crop: [WIN, CLOSE], overlay: true },
+  // The Settings page, slowed to fit the line.
+  quality: { parts: [[236 / 30, 99]], rate: 0.36, crop: [[0, 50, 640, 441], [0, 50, 640, 441]], overlay: false },
+  // Stop, adding audio, Saved.
+  saved: { parts: [[717 / 30, 99]], rate: 1, crop: [CLOSE, WIN], overlay: true },
+};
+
+/** Frames from the scene's start to the capture time `t`, within `shot` (null if the shot never shows it). */
+const frameOfCapture = (shot: Shot, t: number, fps: number) => {
+  let from = 0;
+  for (const [start, seconds] of shot.parts) {
+    if (t >= start && t < start + seconds * shot.rate) return Math.round(from + ((t - start) / shot.rate) * fps);
+    from += seconds * fps;
+  }
+  return null;
+};
+
 export const Promo = ({ scenes, performanceStart }: PromoProps) => {
   const frame = useCurrentFrame();
-  const { fps, durationInFrames } = useVideoConfig();
+  const { fps } = useVideoConfig();
+
+  // The take's clock: Play (REC) and Stop on the timeline.
+  const recScene = scenes.find((s) => s.overlay === 'rec');
+  const savedScene = scenes.find((s) => s.overlay === 'saved');
+  const recFrame = recScene ? recScene.from + (frameOfCapture(SHOTS.rec!, T.rec, fps) ?? 0) : 0;
+  const stopFrame = savedScene ? savedScene.from + (frameOfCapture(SHOTS.saved!, T.stop, fps) ?? 0) : 0;
+  const switchFrame = recScene ? recScene.from + (frameOfCapture(SHOTS.rec!, T.menu[1], fps) ?? 0) : 0;
 
   const voiced = scenes.filter((s) => s.voiceSeconds > 0);
-  const windows = voiced.map((s) => [s.from / fps + VOICE_DELAY, s.from / fps + VOICE_DELAY + s.voiceSeconds] as const);
-  const ramp = 0.25;
-  const duck = (t: number, [a, b]: readonly [number, number]) => Math.min(1, Math.max(0, Math.min((t - (a - ramp)) / ramp, (b + ramp - t) / ramp)));
+  const windows = voiced.flatMap((s) => {
+    const a = s.from / fps + s.voiceDelay;
+    if (!s.pause) return [[a, a + s.voiceSeconds] as const];
+    return [[a, a + s.pause.at] as const, [a + s.pause.at + s.pause.seconds, a + s.voiceSeconds + s.pause.seconds] as const];
+  });
+  // 1 while the voice speaks, with a fast attack before a line and a slower release after it.
+  const speaking = (t: number) =>
+    Math.max(0, ...windows.map(([a, b]) => Math.min(1, Math.max(0, Math.min((t - (a - DUCK_ATTACK)) / DUCK_ATTACK, (b + DUCK_RELEASE - t) / DUCK_RELEASE)))));
+  const recT = recFrame / fps;
+  const stopT = stopFrame / fps;
+  // Relative to the music's Sequence, which starts on REC.
   const musicVolume = (f: number) => {
+    const t = recT + f / fps;
+    const base = MUSIC.alone + (MUSIC.hit - MUSIC.alone) * interpolate(t - recT, [0.8, 2.5], [1, 0], clamp);
+    const v = base + (MUSIC.underVoice - base) * speaking(t);
+    return v * interpolate(t, [stopT, stopT + 0.25], [1, 0], clamp);
+  };
+  // The bed runs from the first frame and fades out as Play starts the performance.
+  const bedVolume = (f: number) => {
     const t = f / fps;
-    const under = Math.max(0, ...windows.map((w) => duck(t, w)));
-    const v = MUSIC.open + (MUSIC.underVoice - MUSIC.open) * under;
-    return Math.max(0, v * Math.min(1, t / 0.6, (durationInFrames / fps - t) / 1.8));
+    const v = BED.alone + (BED.underVoice - BED.alone) * speaking(t);
+    return v * interpolate(t, [recT - BED.fadeOut, recT], [1, 0], clamp);
   };
 
-  // The camera on the performance: each scene eases from its start scale to its end scale around its centre.
-  const scene = scenes.find((s) => frame >= s.from && frame < s.from + s.frames) ?? scenes[scenes.length - 1];
-  const zoomed = scene?.zoom ?? [...scenes].reverse().find((s) => s.zoom)?.zoom ?? [0.5, 0.5, 1, 1];
-  const p = scene ? ease(Math.min(1, (frame - scene.from) / Math.max(1, scene.frames))) : 0;
-  const [cx, cy, s0, s1] = zoomed;
-  const scale = scene?.zoom ? s0 + (s1 - s0) * p : s1;
-
   return (
-    <AbsoluteFill style={{ backgroundColor: '#0a0a0a' }}>
-      <AbsoluteFill style={{ transform: `scale(${scale})`, transformOrigin: `${cx * 100}% ${cy * 100}%` }}>
-        <OffthreadVideo src={staticFile(config.performance)} startFrom={Math.round(performanceStart * fps)} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-      </AbsoluteFill>
-      {/* A soft vignette so the white captions and the window read on a bright studio. */}
-      <AbsoluteFill style={{ background: 'radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 45%, rgba(0,0,0,.55) 100%)' }} />
-
+    <AbsoluteFill style={{ backgroundColor: '#000' }}>
       {scenes.map((s) => (
         <Sequence key={s.id} from={s.from} durationInFrames={s.frames}>
-          <SceneOverlay scene={s} performanceStart={performanceStart} />
-          {s.overlay !== 'end' && s.cues.length ? <Caption cues={s.cues} /> : null}
-          {s.voiceSeconds > 0 ? (
-            <Sequence from={Math.round(VOICE_DELAY * fps)}>
+          <SceneOverlay scene={s} performanceStart={performanceStart} recFrame={recFrame} switchFrame={switchFrame} />
+          {s.overlay !== 'end' && s.cues.length ? <Caption cues={s.cues} pause={s.pause} delay={s.voiceDelay} /> : null}
+          {s.voiceSeconds > 0 && !s.pause ? (
+            <Sequence from={Math.round(s.voiceDelay * fps)}>
               <Audio src={staticFile(`voice/${config.voice}/${s.id}.wav`)} />
             </Sequence>
+          ) : null}
+          {s.voiceSeconds > 0 && s.pause ? (
+            <>
+              <Sequence from={Math.round(s.voiceDelay * fps)} durationInFrames={Math.round(s.pause.at * fps)}>
+                <Audio src={staticFile(`voice/${config.voice}/${s.id}.wav`)} />
+              </Sequence>
+              <Sequence from={Math.round((s.voiceDelay + s.pause.at + s.pause.seconds) * fps)}>
+                <Audio src={staticFile(`voice/${config.voice}/${s.id}.wav`)} startFrom={Math.round(s.pause.at * fps)} />
+              </Sequence>
+            </>
           ) : null}
         </Sequence>
       ))}
 
-      <Audio src={staticFile(config.performance)} startFrom={Math.round(performanceStart * fps)} volume={musicVolume} />
+      {recScene ? (
+        <Sequence from={0} durationInFrames={Math.max(1, recFrame)}>
+          <Audio src={staticFile(BED.src)} volume={bedVolume} />
+        </Sequence>
+      ) : null}
+
+      {/* The music is the performance's sound, from Play to Stop, in step with the preview. */}
+      {recScene ? (
+        <Sequence from={recFrame} durationInFrames={Math.max(1, stopFrame - recFrame + Math.round(0.3 * fps))}>
+          <Audio src={staticFile(config.performance)} startFrom={Math.round(performanceStart * fps)} volume={musicVolume} />
+        </Sequence>
+      ) : null}
     </AbsoluteFill>
   );
 };
 
-const SceneOverlay = ({ scene, performanceStart }: { scene: SceneData; performanceStart: number }) => {
+type Clocks = { performanceStart: number; recFrame: number; switchFrame: number };
+
+const SceneOverlay = ({ scene, ...clocks }: { scene: SceneData } & Clocks) => {
+  const shot = SHOTS[scene.overlay];
   switch (scene.overlay) {
     case 'title':
       return <Title frames={scene.frames} />;
-    case 'insert':
-      return (
-        <>
-          <Chain />
-          <PluginWindow scene={scene} performanceStart={performanceStart} status="ready" enter />
-        </>
-      );
-    case 'rec':
-      return <PluginWindow scene={scene} performanceStart={performanceStart} status="rec" />;
-    case 'quality':
-      return (
-        <>
-          <Chips />
-          <PluginWindow scene={scene} performanceStart={performanceStart} status="rec" />
-        </>
-      );
-    case 'saved':
-      return (
-        <>
-          <FileCard />
-          <PluginWindow scene={scene} performanceStart={performanceStart} status="saved" exit />
-        </>
-      );
     case 'end':
       return <EndCard frames={scene.frames} />;
     default:
-      return null;
+      return shot ? (
+        <>
+          <Screen scene={scene} shot={shot} enter={scene.overlay === 'insert'} exit={scene.overlay === 'saved'} {...clocks} />
+          {scene.overlay === 'quality' ? <Chips /> : null}
+          {scene.overlay === 'saved' ? <FileCard /> : null}
+        </>
+      ) : null;
   }
 };
 
@@ -135,153 +220,121 @@ const Title = ({ frames }: { frames: number }) => {
   const out = interpolate(frame, [frames - 12, frames], [1, 0], clamp);
   const v = useVertical();
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: v ? 'center' : 'flex-start', textAlign: v ? 'center' : 'left', padding: v ? '0 70px 300px' : '0 140px', fontFamily: FONT, color: '#fff', opacity: a * out }}>
-      <div style={{ fontSize: 150, fontWeight: 800, letterSpacing: -4, transform: `translateY(${(1 - a) * 24}px)`, textShadow: '0 6px 40px rgba(0,0,0,.6)' }}>
+    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center', padding: v ? '0 70px 300px' : '0 140px 80px', fontFamily: FONT, color: '#fff', opacity: a * out }}>
+      <div style={{ fontSize: 150, fontWeight: 800, letterSpacing: -4, transform: `translateY(${(1 - a) * 24}px)` }}>
         DAW<span style={{ color: ACCENT }}>Cam</span>
       </div>
-      <div style={{ fontSize: v ? 46 : 40, fontWeight: 500, opacity: 0.92, marginTop: 4, textWrap: 'balance', textShadow: '0 2px 16px rgba(0,0,0,.7)' }}>A DAW plugin that records your jams, video in sync.</div>
+      <div style={{ fontSize: v ? 46 : 40, fontWeight: 500, opacity: 0.92, marginTop: 4, textWrap: 'balance' }}>A DAW plugin that records your jams, video in sync.</div>
     </AbsoluteFill>
   );
 };
 
-/** The master bus as a row of slots; DAWCam drops into the last one. No host is named or drawn. */
-const Chain = () => {
-  const frame = useCurrentFrame();
-  const drop = interpolate(frame, [12, 30], [0, 1], clamp);
-  const v = useVertical();
-  const slot = (label: string, on = false, style: React.CSSProperties = {}) => (
-    <div
-      style={{
-        padding: v ? '12px 18px' : '14px 26px',
-        borderRadius: 12,
-        background: on ? ACCENT : 'rgba(20,22,28,.88)',
-        border: on ? 'none' : '1px solid rgba(255,255,255,.18)',
-        color: '#fff',
-        fontSize: v ? 26 : 30,
-        fontWeight: on ? 700 : 500,
-        ...style,
-      }}
-    >
-      {label}
-    </div>
-  );
-  return (
-    <AbsoluteFill style={{ alignItems: v ? 'center' : 'flex-start', justifyContent: 'flex-start', padding: v ? '280px 40px' : '70px 90px', fontFamily: FONT }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: v ? 10 : 14 }}>
-        <div style={{ color: '#fff', fontSize: v ? 24 : 28, fontWeight: 700, opacity: 0.85, marginRight: v ? 2 : 8, textShadow: '0 2px 10px #000' }}>MASTER</div>
-        {slot('EQ')}
-        {slot('Compressor')}
-        {slot('Limiter')}
-        {slot('DAWCam', true, { opacity: drop, transform: `translateY(${(1 - drop) * -40}px)` })}
-      </div>
-    </AbsoluteFill>
-  );
-};
+/** One piece of the capture, clipped to a rectangle (capture pixels). */
+const CapturePiece = ({ startFrom, rate, clip }: { startFrom: number; rate: number; clip?: { x: number; y: number; w: number; h: number } }) => (
+  <OffthreadVideo
+    src={staticFile(CAPTURE)}
+    startFrom={startFrom}
+    playbackRate={rate}
+    muted
+    style={{
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      width: 1920,
+      height: 1080,
+      maxWidth: 'none',
+      clipPath: clip ? `inset(${clip.y}px ${1920 - clip.x - clip.w}px ${1080 - clip.y - clip.h}px ${clip.x}px)` : undefined,
+    }}
+  />
+);
 
-/** A drawn DAWCam window: the camera preview (the same performance), the status pill and the AutoRec row. */
-const PluginWindow = ({ scene, performanceStart, status, enter, exit }: { scene: SceneData; performanceStart: number; status: 'ready' | 'rec' | 'saved'; enter?: boolean; exit?: boolean }) => {
+const Screen = ({ scene, shot, enter, exit, performanceStart, recFrame, switchFrame }: { scene: SceneData; shot: Shot; enter?: boolean; exit?: boolean } & Clocks) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const inP = enter ? interpolate(frame, [0, 16], [0, 1], clamp) : 1;
+  const v = useVertical();
+  const inP = enter ? interpolate(frame, [0, 14], [0, 1], clamp) : 1;
   const outP = exit ? interpolate(frame, [scene.frames - 12, scene.frames], [1, 0], clamp) : 1;
   const k = ease(inP) * outP;
-  const blink = Math.floor(frame / (fps * 0.5)) % 2 === 0;
-  const pill =
-    status === 'rec'
-      ? { text: 'REC (AutoRec)', bg: ACCENT, dot: blink }
-      : status === 'saved'
-        ? { text: `Saved ${TAKE_NAME}`, bg: '#1f9d55', dot: false }
-        : { text: 'Ready - AutoRec starts on Play', bg: 'rgba(255,255,255,.16)', dot: false };
-  const W = 620;
-  const H = 400;
-  const v = useVertical();
+
+  // The stage: the shot's crop scaled into a fixed box.
+  const BW = v ? 1040 : 1305;
+  const BH = Math.round(BW / 1.45);
+  const p = ease(Math.min(1, frame / Math.max(1, scene.frames)));
+  const [a, b] = shot.crop;
+  const [cx, cy, cw] = a.map((x, i) => x + (b[i] - x) * p);
+  const z = BW / cw;
+
+  // Which part plays now, and the capture time on screen.
+  let partFrom = 0;
+  let part = shot.parts[shot.parts.length - 1];
+  for (let i = 0; i < shot.parts.length; i++) {
+    const len = Math.round(shot.parts[i][1] * fps);
+    if (i === shot.parts.length - 1 || frame < partFrom + len) {
+      part = shot.parts[i];
+      break;
+    }
+    partFrom += len;
+  }
+  const startFrom = Math.round(part[0] * fps); // part starts are whole frames at 30 fps
+  const t = startFrom / fps + ((frame - partFrom) / fps) * shot.rate;
+  const pv = previewAt(t);
+  const inSettings = t >= T.settings[0] && t < T.settings[1];
+  const showOverlay = shot.overlay && t >= T.windowOpens && !inSettings;
+  const performance = t >= T.menu[1];
+  const menuOpen = t >= T.menu[0] && t < T.menu[1];
+  const global = scene.from + frame; // timeline frame
+
   return (
-    <AbsoluteFill style={{ alignItems: v ? 'center' : 'flex-end', justifyContent: 'flex-end', padding: v ? '0 0 620px 0' : '0 70px 150px 0', fontFamily: FONT }}>
-      {/* Portrait: the same window, 1.5 times larger, centred above the captions. */}
-      <div style={v ? { transform: 'scale(1.5)', transformOrigin: '50% 100%' } : undefined}>
+    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'flex-start', paddingTop: v ? 600 : 40 }}>
       <div
         style={{
-          width: W,
-          height: H,
-          borderRadius: 14,
-          overflow: 'hidden',
-          background: '#111',
-          boxShadow: '0 24px 70px rgba(0,0,0,.65)',
-          border: '1px solid rgba(255,255,255,.14)',
-          opacity: k,
-          transform: `translateY(${(1 - k) * 40}px) scale(${0.96 + 0.04 * k})`,
+          width: BW,
+          height: BH,
           position: 'relative',
+          overflow: 'hidden',
+          borderRadius: 10,
+          opacity: k,
+          transform: `scale(${0.97 + 0.03 * k})`,
+          boxShadow: '0 30px 90px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.08)',
         }}
       >
-        <div style={{ height: 34, background: '#1c1d22', display: 'flex', alignItems: 'center', padding: '0 14px', color: '#ddd', fontSize: 17, fontWeight: 600 }}>
-          DAWCam
-          <span style={{ marginLeft: 'auto', fontWeight: 400, opacity: 0.6, fontSize: 15 }}>USB Camera</span>
+        <div style={{ position: 'absolute', left: -cx * z, top: -cy * z, width: 1920, height: 1080, transform: `scale(${z})`, transformOrigin: '0 0' }}>
+          <Sequence from={partFrom} layout="none">
+            <CapturePiece startFrom={startFrom} rate={shot.rate} />
+            {showOverlay ? (
+              <>
+                <div style={{ position: 'absolute', left: pv.x, top: pv.y, width: pv.w, height: pv.h, overflow: 'hidden', background: '#000' }}>
+                  {performance ? (
+                    <OffthreadVideo
+                      src={staticFile(config.performance)}
+                      startFrom={Math.max(0, Math.round(performanceStart * fps) + (global - frame + partFrom) - recFrame)}
+                      muted
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <OffthreadVideo
+                      src={staticFile(PUSH)}
+                      startFrom={Math.round(PUSH_FROM * fps) + scene.from + partFrom}
+                      muted
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  )}
+                </div>
+                {/* The window's own text and buttons, back over the new picture. */}
+                {/* The header: the window's name and icons keyed from 6.5 s (black behind them), and the camera's name as
+                    text, so no strip of the capture's own camera picture shows over the new one. */}
+                <div style={{ position: 'absolute', left: pv.x, top: pv.y, width: pv.w, height: HEADER, filter: 'drop-shadow(0 1px 2px rgba(0,0,0,.8))' }}>
+                  <Img src={staticFile(HEADER_IMAGE)} style={{ position: 'absolute', left: 0, top: 0, width: pv.w, height: HEADER }} />
+                  <div style={{ position: 'absolute', right: pv.w - 381, top: 7, fontFamily: '"Segoe UI", sans-serif', fontSize: 11.5, color: '#e6e6e6', whiteSpace: 'nowrap' }}>
+                    {t >= T.menu[1] ? 'Logitech Webcam C925e' : 'Camera Sensor Front'}
+                  </div>
+                </div>
+                <CapturePiece startFrom={startFrom} rate={shot.rate} clip={{ x: pv.x, y: pv.y + pv.h - FOOTER, w: pv.w, h: FOOTER }} />
+                {menuOpen ? <CapturePiece startFrom={startFrom} rate={shot.rate} clip={MENU} /> : null}
+              </>
+            ) : null}
+          </Sequence>
         </div>
-        <div style={{ position: 'absolute', top: 34, left: 0, width: W, height: H - 34 }}>
-          {/* The preview runs in step with the big picture: same file, same time. */}
-          <OffthreadVideo
-            src={staticFile(config.performance)}
-            startFrom={Math.round(performanceStart * fps) + scene.from}
-            muted
-            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              left: 14,
-              top: 12,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              background: pill.bg,
-              color: '#fff',
-              padding: '6px 14px',
-              borderRadius: 999,
-              fontSize: 17,
-              fontWeight: 700,
-            }}
-          >
-            {status === 'rec' ? <span style={{ width: 11, height: 11, borderRadius: '50%', background: '#fff', opacity: pill.dot ? 1 : 0.25 }} /> : null}
-            {pill.text}
-          </div>
-          <div
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 50,
-              background: 'linear-gradient(transparent, rgba(0,0,0,.8))',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 14,
-              padding: '0 14px',
-              color: '#fff',
-              fontSize: 16,
-            }}
-          >
-            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ width: 16, height: 16, borderRadius: 4, background: '#fff', color: '#111', fontSize: 13, lineHeight: '16px', textAlign: 'center', fontWeight: 900 }}>v</span>
-              AutoRec
-            </span>
-            <span style={{ border: '1px solid rgba(255,255,255,.35)', borderRadius: 6, padding: '2px 10px' }}>Play</span>
-            <span
-              style={{
-                marginLeft: 'auto',
-                width: 30,
-                height: 30,
-                borderRadius: '50%',
-                border: '2px solid #fff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <span style={{ width: 16, height: 16, borderRadius: '50%', background: status === 'rec' ? ACCENT : 'rgba(255,255,255,.4)' }} />
-            </span>
-          </div>
-        </div>
-      </div>
       </div>
     </AbsoluteFill>
   );
@@ -299,8 +352,8 @@ const Chips = () => {
     );
   };
   return (
-    <AbsoluteFill style={{ padding: v ? '280px 40px' : '80px 90px', alignItems: v ? 'center' : undefined, fontFamily: FONT }}>
-      <div style={{ display: 'flex', gap: 18 }}>
+    <AbsoluteFill style={{ padding: v ? '280px 40px' : '0 0 170px 60px', justifyContent: v ? undefined : 'flex-end', alignItems: v ? 'center' : undefined, fontFamily: FONT }}>
+      <div style={{ display: 'flex', flexDirection: v ? 'row' : 'column', alignItems: 'flex-start', gap: 18 }}>
         {chip('Up to 3840 x 2160', 10)}
         {chip('Lossless ALAC', 40)}
       </div>
@@ -310,15 +363,15 @@ const Chips = () => {
 
 const FileCard = () => {
   const frame = useCurrentFrame();
-  const a = interpolate(frame, [14, 28], [0, 1], clamp);
+  const a = interpolate(frame, [40, 54], [0, 1], clamp); // after Saved shows in the window
   const v = useVertical();
   return (
-    <AbsoluteFill style={{ justifyContent: v ? 'flex-start' : 'center', alignItems: v ? 'center' : 'flex-start', padding: v ? '300px 40px 0' : '0 110px', fontFamily: FONT }}>
+    <AbsoluteFill style={{ justifyContent: 'flex-start', alignItems: v ? 'center' : 'flex-end', padding: v ? '300px 40px 0' : '80px 340px 0 0', fontFamily: FONT }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 26, padding: '26px 36px', borderRadius: 18, background: 'rgba(16,18,24,.92)', border: '1px solid rgba(255,255,255,.18)', color: '#fff', opacity: a, transform: `scale(${0.94 + 0.06 * a})`, boxShadow: '0 20px 60px rgba(0,0,0,.6)' }}>
         <div style={{ width: 84, height: 100, borderRadius: 10, background: ACCENT, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: 12, fontSize: 24, fontWeight: 800 }}>MP4</div>
         <div>
-          <div style={{ fontSize: v ? 34 : 38, fontWeight: 700, fontFamily: 'Consolas, "Cascadia Code", monospace' }}>{TAKE_NAME}.mp4</div>
-          <div style={{ fontSize: 28, opacity: 0.8, marginTop: 6 }}>Video and audio, in sync</div>
+          <div style={{ fontSize: v ? 34 : 28, fontWeight: 700, fontFamily: 'Consolas, "Cascadia Code", monospace' }}>{TAKE_NAME}.mp4</div>
+          <div style={{ fontSize: v ? 28 : 24, opacity: 0.8, marginTop: 6 }}>Video and audio, in sync</div>
         </div>
       </div>
     </AbsoluteFill>
@@ -329,11 +382,14 @@ const FileCard = () => {
  * One sentence at a time, on screen from when the voice starts it to when the next starts (the last stays 0.4 s past
  * its end). Times come from ElevenLabs' character alignment (captions.json), not from the text length.
  */
-const Caption = ({ cues }: { cues: Cue[] }) => {
+const Caption = ({ cues, pause, delay }: { cues: Cue[]; pause: SceneData['pause']; delay: number }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const v = useVertical();
-  const t = frame / fps - VOICE_DELAY;
+  const spoken = frame / fps - delay;
+  // Voice time: in a pause the clock stops at `at`, so the caption before it stays; after it, it runs on.
+  if (pause && spoken >= pause.at && spoken < pause.at + pause.seconds) return null; // no words: the music has it
+  const t = !pause || spoken < pause.at ? spoken : spoken - pause.seconds;
   const i = cues.findIndex((c, k) => t >= c.start - 0.05 && t < (k + 1 < cues.length ? cues[k + 1].start - 0.05 : c.end + 0.4));
   if (i < 0) return null;
   const cue = cues[i];
