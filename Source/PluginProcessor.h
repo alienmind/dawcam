@@ -40,6 +40,10 @@ public:
     void selectCamera(const juce::String& name);
     juce::String getSelectedCamera() const;
 
+    /** Settings panel. Remembered in the plugin state. */
+    void setVideoQuality(VideoCapture::Quality q);
+    VideoCapture::Quality getVideoQuality() const { return videoQuality; }
+
     /** Called by the editor's constructor and destructor. The camera is only open, and
         recording only possible, while the editor is on screen. */
     void editorOpened();
@@ -63,6 +67,7 @@ private:
 
     juce::String selectedCamera;  // message thread
     bool editorIsOpen = false;    // message thread
+    VideoCapture::Quality videoQuality = VideoCapture::Quality::high;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LiveCamAudioProcessor)
 };

@@ -2,8 +2,10 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
-bool Muxer::isSupportedSampleRate(double rate) noexcept
+bool Muxer::isSupportedSampleRate(double rate, AudioCodec codec) noexcept
 {
+    if (codec == AudioCodec::alac)
+        return rate >= 8000.0 && rate <= 384000.0;
     return rate == 44100.0 || rate == 48000.0;
 }
 
@@ -51,7 +53,7 @@ namespace
 }
 
 Muxer::Result Muxer::mux(const juce::File& videoOnly, const juce::File& wav, double videoMinusAudioSeconds,
-                         const juce::File& out, const std::function<bool()>& shouldAbort)
+                         const juce::File& out, AudioCodec codec, const std::function<bool()>& shouldAbort)
 {
     Result result;
     auto fail = [&](const juce::String& why)
@@ -70,10 +72,15 @@ Muxer::Result Muxer::mux(const juce::File& videoOnly, const juce::File& wav, dou
 
     const auto rate = audio->sampleRate;
     const auto channels = (int) audio->numChannels;
-    if (! isSupportedSampleRate(rate))
-        return fail("AAC needs 44100 or 48000 Hz, the take is " + juce::String(rate, 0) + " Hz");
+    const bool alac = codec == AudioCodec::alac;
+    if (! isSupportedSampleRate(rate, codec))
+        return fail(alac ? "ALAC cannot take " + juce::String(rate, 0) + " Hz"
+                         : "AAC needs 44100 or 48000 Hz, the take is " + juce::String(rate, 0) + " Hz");
     if (channels != 1 && channels != 2)
-        return fail("AAC here supports mono or stereo, the take has " + juce::String(channels) + " channels");
+        return fail("the MP4 audio here supports mono or stereo, the take has " + juce::String(channels) + " channels");
+
+    // AAC is fed 16-bit PCM, ALAC 24-bit: the most each encoder keeps.
+    const int pcmBytes = alac ? 3 : 2;
 
     MediaFoundationScope mfScope;
     if (FAILED(mfScope.mf))
@@ -120,33 +127,36 @@ Muxer::Result Muxer::mux(const juce::File& videoOnly, const juce::File& wav, dou
     if (FAILED(hr))
         return abandon("the MP4 writer refused the H.264 stream (" + hr2s(hr) + ")");
 
-    ComPtr<IMFMediaType> aacType;
-    MFCreateMediaType(&aacType);
-    aacType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
-    aacType->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
-    aacType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-    aacType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, (UINT32) rate);
-    aacType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, (UINT32) channels);
-    aacType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, aacBytesPerSecond);
+    const juce::String codecName = alac ? "ALAC" : "AAC";
+    ComPtr<IMFMediaType> encodedType;
+    MFCreateMediaType(&encodedType);
+    encodedType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    encodedType->SetGUID(MF_MT_SUBTYPE, alac ? MFAudioFormat_ALAC : MFAudioFormat_AAC);
+    encodedType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, (UINT32) pcmBytes * 8);
+    encodedType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, (UINT32) rate);
+    encodedType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, (UINT32) channels);
+    if (! alac)
+        encodedType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, aacBytesPerSecond);
 
-    hr = writer->AddStream(aacType.Get(), &audioStream);
+    hr = writer->AddStream(encodedType.Get(), &audioStream);
     if (FAILED(hr))
-        return abandon("the AAC encoder refused " + juce::String(rate, 0) + " Hz " + juce::String(channels) + " ch (" + hr2s(hr) + ")");
+        return abandon("the " + codecName + " encoder or the MP4 writer refused " + juce::String(rate, 0) + " Hz "
+                       + juce::String(channels) + " ch (" + hr2s(hr) + ")");
 
     ComPtr<IMFMediaType> pcmType;
     MFCreateMediaType(&pcmType);
     pcmType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
     pcmType->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
-    pcmType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+    pcmType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, (UINT32) pcmBytes * 8);
     pcmType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, (UINT32) rate);
     pcmType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, (UINT32) channels);
-    pcmType->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, (UINT32) channels * 2);
-    pcmType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (UINT32) (rate * channels * 2));
+    pcmType->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, (UINT32) (channels * pcmBytes));
+    pcmType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (UINT32) (rate * channels * pcmBytes));
     pcmType->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
 
     hr = writer->SetInputMediaType(audioStream, pcmType.Get(), nullptr);
     if (FAILED(hr))
-        return abandon("the AAC encoder refused 16-bit PCM (" + hr2s(hr) + ")");
+        return abandon("the " + codecName + " encoder refused " + juce::String(pcmBytes * 8) + "-bit PCM (" + hr2s(hr) + ")");
 
     hr = writer->BeginWriting();
     if (FAILED(hr))
@@ -184,7 +194,7 @@ Muxer::Result Muxer::mux(const juce::File& videoOnly, const juce::File& wav, dou
                 audio->read(&block, offsetInBlock, n - offsetInBlock, readStart, true, true);
 
             ComPtr<IMFMediaBuffer> buffer;
-            const auto bytes = (DWORD) (n * channels * 2);
+            const auto bytes = (DWORD) (n * channels * pcmBytes);
             auto r = MFCreateMemoryBuffer(bytes, &buffer);
             if (FAILED(r))
                 return r;
@@ -194,10 +204,18 @@ Muxer::Result Muxer::mux(const juce::File& videoOnly, const juce::File& wav, dou
             if (FAILED(r))
                 return r;
 
-            auto* pcm = reinterpret_cast<juce::int16*>(data);
+            // Little-endian signed PCM, clipped to full scale.
+            const auto fullScale = pcmBytes == 3 ? 8388607.0 : 32767.0;
+            auto* pcm = data;
             for (int i = 0; i < n; ++i)
+            {
                 for (int ch = 0; ch < channels; ++ch)
-                    *pcm++ = (juce::int16) juce::roundToInt(juce::jlimit(-1.0f, 1.0f, block.getSample(ch, i)) * 32767.0f);
+                {
+                    const auto v = (juce::int32) std::lround(juce::jlimit(-1.0, 1.0, (double) block.getSample(ch, i)) * fullScale);
+                    for (int b = 0; b < pcmBytes; ++b)
+                        *pcm++ = (BYTE) ((juce::uint32) v >> (8 * b));
+                }
+            }
 
             buffer->Unlock();
             buffer->SetCurrentLength(bytes);
@@ -267,14 +285,15 @@ Muxer::Result Muxer::mux(const juce::File& videoOnly, const juce::File& wav, dou
     reader.Reset();
 
     result.ok = true;
-    result.description = "AAC " + juce::String(aacBytesPerSecond * 8 / 1000) + " kbit/s, "
-                       + juce::String(rate, 0) + " Hz, " + juce::String(channels) + " ch";
+    result.description = (alac ? juce::String("ALAC lossless 24-bit")
+                               : "AAC " + juce::String(aacBytesPerSecond * 8 / 1000) + " kbit/s")
+                       + ", " + juce::String(rate, 0) + " Hz, " + juce::String(channels) + " ch";
     return result;
 }
 
 #else
 
-Muxer::Result Muxer::mux(const juce::File&, const juce::File&, double, const juce::File&, const std::function<bool()>&)
+Muxer::Result Muxer::mux(const juce::File&, const juce::File&, double, const juce::File&, AudioCodec, const std::function<bool()>&)
 {
     Result r;
     r.error = "muxing is only implemented on Windows";

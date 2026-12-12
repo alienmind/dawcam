@@ -83,23 +83,34 @@ juce::File Recorder::getLastTakeFolder() const
 class Recorder::MuxJob : public juce::ThreadPoolJob
 {
 public:
-    MuxJob(Recorder& r, juce::File videoOnlyIn, juce::File wavIn, double offset, juce::File base)
+    MuxJob(Recorder& r, juce::File videoOnlyIn, juce::File wavIn, double offset, juce::File base,
+           Muxer::AudioCodec codecIn, bool keepWavIn)
         : juce::ThreadPoolJob("LiveCam mux " + base.getFileName()), owner(r),
-          videoOnly(std::move(videoOnlyIn)), wav(std::move(wavIn)), offsetSeconds(offset), baseFile(std::move(base))
+          videoOnly(std::move(videoOnlyIn)), wav(std::move(wavIn)), offsetSeconds(offset), baseFile(std::move(base)),
+          codec(codecIn), keepWav(keepWavIn)
     {
     }
 
     JobStatus runJob() override
     {
         const auto finalMp4 = baseFile.withFileExtension("mp4");
-        const auto result = Muxer::mux(videoOnly, wav, offsetSeconds, finalMp4, [this] { return shouldExit(); });
+        const auto result = Muxer::mux(videoOnly, wav, offsetSeconds, finalMp4, codec, [this] { return shouldExit(); });
 
         juce::String note;
         if (result.ok)
         {
             videoOnly.deleteFile();
-            note = "MP4 audio: " + result.description + ", from the WAV, aligned with the offset above.";
             owner.setMessageUnlessRecording("Saved " + baseFile.getFileName(), false);
+
+            // Settings: the MP4 now holds everything, so the sources can go.
+            if (! keepWav)
+            {
+                wav.deleteFile();
+                baseFile.withFileExtension("log").deleteFile();
+                return jobHasFinished;
+            }
+
+            note = "MP4 audio: " + result.description + ", from the WAV, aligned with the offset above.";
         }
         else
         {
@@ -108,7 +119,7 @@ public:
             owner.setMessageUnlessRecording("Saved " + baseFile.getFileName() + " - MP4 without audio: " + result.error, true);
         }
 
-        baseFile.withFileExtension("txt").appendText(note + "\r\n");
+        baseFile.withFileExtension("log").appendText(note + "\r\n");
         return jobHasFinished;
     }
 
@@ -117,6 +128,8 @@ private:
     juce::File videoOnly, wav;
     double offsetSeconds;
     juce::File baseFile;
+    Muxer::AudioCodec codec;
+    bool keepWav;
 };
 
 void Recorder::setMessageUnlessRecording(const juce::String& message, bool isError)
@@ -251,6 +264,9 @@ void Recorder::startTake(bool automatic)
     auto take = std::make_unique<Take>();
     take->id = nextTakeId++;
     take->automatic = automatic;
+    take->wantsVideo = saveMp4.load();
+    take->keepWav = keepLosslessAudio.load() || ! take->wantsVideo;
+    take->codec = getMp4AudioCodec();
     take->base = TakeFiles::uniqueBase(outFolder, TakeFiles::baseNameFor(juce::Time::getCurrentTime()), lastBase);
     take->startTicks = juce::Time::getHighResolutionTicks();
     lastBase = take->base;
@@ -301,7 +317,7 @@ void Recorder::startTake(bool automatic)
         take->audioError = "audio is not running";
     }
 
-    if (video != nullptr)
+    if (video != nullptr && take->wantsVideo)
     {
         take->video = std::make_shared<VideoTake>();
         take->video->file = TakeFiles::videoOnlyFile(take->base);
@@ -411,7 +427,10 @@ bool Recorder::finishIfDone(Take& take)
         problems.add("WAV write failed");
 
     if (take.video == nullptr)
-        problems.add("no video");
+    {
+        if (take.wantsVideo)
+            problems.add("no video");
+    }
     else if (videoTimedOut)
         problems.add("video did not finish");
     else if (videoFrames == 0 || take.video->error.isNotEmpty())
@@ -428,7 +447,7 @@ bool Recorder::finishIfDone(Take& take)
 
     if (hasVideo)
     {
-        if (hasAudio && Muxer::isSupportedSampleRate(take.audio->sampleRate) && take.audio->numChannels <= 2)
+        if (hasAudio && Muxer::isSupportedSampleRate(take.audio->sampleRate, take.codec) && take.audio->numChannels <= 2)
         {
             muxOffset = juce::Time::highResolutionTicksToSeconds(take.video->firstFrameTicks - take.audio->firstBlockTicks);
             muxQueued = true;
@@ -437,14 +456,18 @@ bool Recorder::finishIfDone(Take& take)
         {
             take.video->file.moveFileTo(finalMp4);
             mp4Note = ! hasAudio ? "MP4 audio: none (no audio was recorded)."
-                                 : "MP4 audio: not added (AAC needs 44100 or 48000 Hz, mono or stereo). Use the WAV.";
+                                 : take.codec == Muxer::AudioCodec::alac
+                                       ? "MP4 audio: not added (ALAC here takes mono or stereo). Use the WAV."
+                                       : "MP4 audio: not added (AAC needs 44100 or 48000 Hz, mono or stereo; "
+                                         "Settings > Lossless takes any rate). Use the WAV.";
         }
     }
 
-    // The sidecar first: the mux job appends its result to it.
-    writeSidecar(take, audioSeconds, mp4Note);
+    // The .log first: the mux job appends its result to it, or deletes it (Settings).
+    writeLog(take, audioSeconds, mp4Note);
     if (muxQueued)
-        muxPool.addJob(new MuxJob(*this, take.video->file, take.audio->file, muxOffset, take.base), true);
+        muxPool.addJob(new MuxJob(*this, take.video->file, take.audio->file, muxOffset, take.base,
+                                  take.codec, take.keepWav), true);
 
     {
         const juce::ScopedLock sl(stateLock);
@@ -461,7 +484,7 @@ bool Recorder::finishIfDone(Take& take)
     return true;
 }
 
-void Recorder::writeSidecar(const Take& take, double audioSeconds, const juce::String& mp4Note)
+void Recorder::writeLog(const Take& take, double audioSeconds, const juce::String& mp4Note)
 {
     juce::StringArray lines;
     lines.add("LiveCam " LIVECAM_VERSION " take " + take.base.getFileName());
@@ -500,7 +523,7 @@ void Recorder::writeSidecar(const Take& take, double audioSeconds, const juce::S
     }
     else
     {
-        lines.add("Video: none (" + (v == nullptr ? juce::String("no camera") : v->error.isNotEmpty() ? v->error : juce::String("not finished")) + ")");
+        lines.add("Video: none (" + (v == nullptr ? juce::String(take.wantsVideo ? "no camera" : "off in Settings") : v->error.isNotEmpty() ? v->error : juce::String("not finished")) + ")");
     }
 
     if (hasAudio && hasVideo)
@@ -527,5 +550,5 @@ void Recorder::writeSidecar(const Take& take, double audioSeconds, const juce::S
         lines.add("");
     }
 
-    take.base.withFileExtension("txt").replaceWithText(lines.joinIntoString("\r\n") + "\r\n");
+    take.base.withFileExtension("log").replaceWithText(lines.joinIntoString("\r\n") + "\r\n");
 }

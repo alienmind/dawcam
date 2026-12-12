@@ -7,8 +7,8 @@ namespace TakeFiles
     /** "livecam_YYYYMMDD_HHMMSS", the same pattern as the Max for Live device. */
     juce::String baseNameFor(juce::Time time);
 
-    /** folder/base, with _2, _3 ... appended until none of base.wav, base.mp4 and base.txt
-        exist and the name differs from `previous`. Two takes in the same second must not
+    /** folder/base, with _2, _3 ... appended until none of base.wav, base.mp4 and base.log
+        (or an older base.txt) exist and the name differs from `previous`. Two takes in the same second must not
         share a name, or the second would overwrite the first. */
     juce::File uniqueBase(const juce::File& folder, const juce::String& base, const juce::File& previous);
 

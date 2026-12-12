@@ -6,6 +6,10 @@ namespace
     const juce::Identifier folderProperty { "outputFolder" };
     const juce::Identifier cameraProperty { "camera" };
     const juce::Identifier followSetProperty { "followLiveSet" };
+    const juce::Identifier saveMp4Property { "saveMp4" };
+    const juce::Identifier keepLosslessProperty { "keepLosslessAudio" };
+    const juce::Identifier mp4AudioProperty { "mp4Audio" };          // 0 AAC, 1 ALAC
+    const juce::Identifier videoQualityProperty { "videoQuality" };  // 0 standard, 1 high, 2 max
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout LiveCamAudioProcessor::createLayout()
@@ -118,6 +122,12 @@ void LiveCamAudioProcessor::selectCamera(const juce::String& name)
         videoCapture.open(name);
 }
 
+void LiveCamAudioProcessor::setVideoQuality(VideoCapture::Quality q)
+{
+    videoQuality = q;
+    videoCapture.setQuality(q);
+}
+
 void LiveCamAudioProcessor::editorOpened()
 {
     JUCE_ASSERT_MESSAGE_THREAD
@@ -150,6 +160,10 @@ void LiveCamAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     state.setProperty(folderProperty, recorder.getFolder().getFullPathName(), nullptr);
     state.setProperty(followSetProperty, recorder.getFollowLiveSet(), nullptr);
     state.setProperty(cameraProperty, selectedCamera, nullptr);
+    state.setProperty(saveMp4Property, recorder.getSaveMp4(), nullptr);
+    state.setProperty(keepLosslessProperty, recorder.getKeepLosslessAudio(), nullptr);
+    state.setProperty(mp4AudioProperty, (int) recorder.getMp4AudioCodec(), nullptr);
+    state.setProperty(videoQualityProperty, (int) videoQuality, nullptr);
 
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
@@ -173,6 +187,12 @@ void LiveCamAudioProcessor::setStateInformation(const void* data, int sizeInByte
     // Only remembered: the camera opens when the editor does.
     if (camera.isNotEmpty())
         selectedCamera = camera;
+
+    recorder.setSaveMp4((bool) state.getProperty(saveMp4Property, true));
+    recorder.setKeepLosslessAudio((bool) state.getProperty(keepLosslessProperty, false));
+    recorder.setMp4AudioCodec((int) state.getProperty(mp4AudioProperty, 0) == 1 ? Muxer::AudioCodec::alac
+                                                                                 : Muxer::AudioCodec::aac);
+    setVideoQuality((VideoCapture::Quality) juce::jlimit(0, 2, (int) state.getProperty(videoQualityProperty, 1)));
 
     // A set saved while recording must not start recording the moment it loads.
     if (auto* rec = parameters.getParameter(recId))

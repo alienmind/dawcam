@@ -43,20 +43,32 @@ active MP4 (the file is kept), fails queued takes with "camera closed", releases
 shuts down Media Foundation and joins the thread, and Rec is reset. A restored state only
 remembers the camera name. `startRecording` while closed fails the take at once.
 
-The camera thread enumerates devices with `MFEnumDeviceSources`, opens one, and creates an
-`IMFSourceReader` with `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING`. It picks the native
-type with the largest size up to 1920x1080, preferring 24 fps or more, then NV12, YUY2, MJPG,
-and asks the reader for NV12 output.
+The camera thread enumerates devices with `MFEnumDeviceSources`. Every camera is listed.
+
+It activates the chosen camera and hands it to an `IMFCaptureEngine` with a D3D11 device
+manager (`MF_CAPTURE_ENGINE_D3D_MANAGER`), so frames stay on the GPU as in the Camera app,
+Chrome and Teams. If no D3D11 device can be made, the engine runs with system memory frames.
+On the stream the driver marks for preview it picks the type with the largest size up to
+1920x1080, preferring 24 fps or more, then NV12, YUY2, MJPG, and asks the preview sink for
+NV12 at that size and rate.
+
+The engine calls `OnSample` and `OnEvent` on Media Foundation's threads. They only push into
+`EngineMailbox` (at most 3 frames; more are counted as dropped) and notify the camera thread,
+which makes every Media Foundation call itself. Every wait for an engine event is bounded
+(10 s to start, 3 s to stop), so `close()` never reaches `stopThread`'s forced kill. An
+engine error event ends the take and closes the camera with "Camera stopped (0x...)".
 
 Each frame:
 
 - If the editor is open, it is turned into a preview of at most 640 pixels wide (BT.601).
+  `IMF2DBuffer2::Lock2DSize` gives the real pitch and copies a GPU texture to memory.
 - If a take is active, its timestamp is rebased to zero and it goes to an `IMFSinkWriter`
   (H.264 High profile, bitrate 0.25 bits per pixel per frame, 2 to 40 Mbit/s). The writer tries
-  hardware encoders first and falls back to software.
+  hardware encoders first, given the same D3D11 device so they read the textures directly, and
+  falls back to software.
 
 The first frame's time is `MFSampleExtension_DeviceTimestamp` (QPC in 100 ns units) when it lies
-0 to 1 s before arrival, otherwise the arrival time. The sidecar says which.
+0 to 1 s before arrival, otherwise the arrival time. The take's `.log` says which.
 
 Start and stop requests are handled in order, so after a quick stop and start the camera
 finalizes the first MP4 before it opens the second. The second take loses the frames during
@@ -69,10 +81,18 @@ mode. On a change it starts or stops. A stopped take goes on the `finishing` lis
 on its own while a new take may already be running. Once audio and video are both closed:
 
 - shorter than 1 s (longest of audio and video): all its files are deleted;
-- otherwise an empty WAV is deleted and the `.txt` is written.
+- otherwise an empty WAV is deleted and the `.log` is written. When the mux succeeds and
+  the take does not keep its WAV, the mux job deletes the WAV and the `.log`. A failed or
+  impossible mux always keeps them.
+
+Settings are copied into the `Take` when it starts (`wantsVideo`, `keepWav`, `codec`), so a
+change mid-take applies to the next one. State properties: `saveMp4` (default true; false
+records no video and always keeps the WAV), `keepLosslessAudio` (default false), `mp4Audio`
+(0 AAC 192 kbit/s, 1 ALAC 24-bit), `videoQuality` (0 standard, 1 high, 2 max: 0.10, 0.25 and
+0.50 bits per pixel per frame, read by `VideoCapture` when a take starts).
 
 A sample rate or channel change bumps `AudioCapture::formatEpoch`. The active take ends and a
 new one starts if still wanted.
 
-File names come from the start time to the second. If any of `.wav`, `.mp4`, `.txt` exists, or
+File names come from the start time to the second. If any of `.wav`, `.mp4`, `.log` (or a `.txt` from older versions) exists, or
 the name equals the previous take's, `_2`, `_3`... is appended.

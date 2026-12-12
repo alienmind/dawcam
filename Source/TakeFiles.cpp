@@ -15,7 +15,8 @@ namespace TakeFiles
                 && ! candidate.withFileExtension("wav").exists()
                 && ! candidate.withFileExtension("mp4").exists()
                 && ! videoOnlyFile(candidate).exists()
-                && ! candidate.withFileExtension("txt").exists();
+                && ! candidate.withFileExtension("log").exists()
+                && ! candidate.withFileExtension("txt").exists();   // takes from before the rename
         };
 
         auto candidate = folder.getChildFile(base);

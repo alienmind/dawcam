@@ -19,13 +19,20 @@ namespace Muxer
         juce::String description;  // e.g. "AAC 192 kbit/s, 48000 Hz, 2 ch"
     };
 
+    /** How the WAV goes into the MP4. */
+    enum class AudioCodec
+    {
+        aac,   // AAC 192 kbit/s, 44.1 or 48 kHz only, plays everywhere
+        alac   // Apple Lossless, 24-bit, any rate: bit-exact to the WAV at 24-bit
+    };
+
     /** videoMinusAudioSeconds is the take's measured offset: how much later the first video
         frame was captured than the first audio sample. Positive skips that much audio at the
         start, negative pads the audio start with silence. `out` is replaced. On failure `out`
         is deleted and the inputs are untouched. shouldAbort is polled between samples. */
     Result mux(const juce::File& videoOnly, const juce::File& wav, double videoMinusAudioSeconds,
-               const juce::File& out, const std::function<bool()>& shouldAbort);
+               const juce::File& out, AudioCodec codec, const std::function<bool()>& shouldAbort);
 
-    /** The AAC encoder only accepts these rates. */
-    bool isSupportedSampleRate(double rate) noexcept;
+    /** AAC only takes 44100 and 48000 Hz; ALAC takes any rate up to 384 kHz. */
+    bool isSupportedSampleRate(double rate, AudioCodec codec) noexcept;
 }

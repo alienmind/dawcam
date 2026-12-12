@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioCapture.h"
+#include "Muxer.h"
 #include "VideoCapture.h"
 #include <vector>
 
@@ -10,7 +11,7 @@
     Inputs arrive as atomics: the Rec and AutoRec parameters from any thread, the host
     transport from the audio thread. A control thread polls them every 10 ms and does all the
     file work: opening the WAV writer, asking the camera thread to start or stop the MP4,
-    writing the sidecar, deleting clips under a second. A worker thread then builds the final
+    writing the take's .log, deleting clips under a second. A worker thread then builds the final
     MP4 (camera H.264 + AAC from the WAV, aligned with the measured offset).
 
     A take that is stopping finishes on its own while the next one starts, so a stop followed
@@ -45,6 +46,22 @@ public:
     /** When on (the default), each take goes to <folder of the open Live set>/LiveCam. */
     void setFollowLiveSet(bool on) noexcept { followLiveSet.store(on); }
     bool getFollowLiveSet() const noexcept  { return followLiveSet.load(); }
+
+    //==========================================================================
+    // Settings, any thread. A take reads them when it starts.
+
+    /** On (default): the camera records and each take ends as one MP4. Off: audio only. */
+    void setSaveMp4(bool on) noexcept { saveMp4.store(on); }
+    bool getSaveMp4() const noexcept  { return saveMp4.load(); }
+
+    /** Off (default): the WAV and the .log are deleted once the MP4 with audio is built.
+        They are kept anyway when the MP4 is off, or its audio could not be added: they are
+        then the only copy of the audio, or the way to rebuild the take. */
+    void setKeepLosslessAudio(bool on) noexcept { keepLosslessAudio.store(on); }
+    bool getKeepLosslessAudio() const noexcept  { return keepLosslessAudio.load(); }
+
+    void setMp4AudioCodec(Muxer::AudioCodec c) noexcept { mp4AudioCodec.store((int) c); }
+    Muxer::AudioCodec getMp4AudioCodec() const noexcept { return (Muxer::AudioCodec) mp4AudioCodec.load(); }
     void setHostIsLive(bool isLive) noexcept { hostIsLive.store(isLive); }
 
     /** Where the next take would go. Reads Live's log: message or control thread only. */
@@ -86,6 +103,11 @@ private:
         std::shared_ptr<AudioTake> audio;
         std::shared_ptr<VideoTake> video;
         juce::String audioError;
+
+        // Settings as they were when the take started.
+        bool wantsVideo = true;
+        bool keepWav = false;
+        Muxer::AudioCodec codec = Muxer::AudioCodec::aac;
     };
 
     class MuxJob;
@@ -96,7 +118,7 @@ private:
     void stopTake();
     void serviceFinishing();
     bool finishIfDone(Take& take);
-    void writeSidecar(const Take& take, double audioSeconds, const juce::String& mp4Note);
+    void writeLog(const Take& take, double audioSeconds, const juce::String& mp4Note);
     void setMessage(const juce::String& message, bool isError);
     void setMessageUnlessRecording(const juce::String& message, bool isError);
 
@@ -105,6 +127,8 @@ private:
 
     std::atomic<bool> manual { false }, autoRec { true }, editorOpen { false };
     std::atomic<bool> followLiveSet { true }, hostIsLive { false };
+    std::atomic<bool> saveMp4 { true }, keepLosslessAudio { false };
+    std::atomic<int> mp4AudioCodec { (int) Muxer::AudioCodec::aac };
     std::atomic<int> follow { (int) Follow::play };
 
     static constexpr juce::uint32 transportValid = 1, transportPlaying = 2, transportRecording = 4;

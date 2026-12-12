@@ -5,6 +5,8 @@
 // sample follows the one before it, which proves no block was lost, repeated or reordered.
 //
 // Usage: LiveCamTests [output folder] [--no-video]
+//        LiveCamTests --list-cameras   (enumerates only, opens no camera)
+//        LiveCamTests --mux <video.mp4> <take.wav> <offset_s> <out.mp4> [alac]
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -215,9 +217,9 @@ namespace
         }
 
         const auto wavs = files(folder, "*.wav");
-        const auto txts = files(folder, "*.txt");
+        const auto logs = files(folder, "*.log");
         check(wavs.size() == 4, "4 WAV files kept (2.0, 1.5, 1.5, 1.2 s), found " + juce::String(wavs.size()));
-        check(txts.size() == wavs.size(), "one sidecar per WAV");
+        check(logs.size() == wavs.size(), "one .log per WAV");
 
         const double expected[] = { 2.0, 1.5, 1.5, 1.2 };
         for (int i = 0; i < wavs.size(); ++i)
@@ -229,8 +231,8 @@ namespace
                   wavs[i].getFileName() + ": " + detail + ", " + juce::String(seconds, 3) + " s, continuous ramp");
         }
 
-        if (txts.size() > 0)
-            std::cout << "  sidecar " << txts[0].getFileName() << ":\n" << txts[0].loadFileAsString() << std::endl;
+        if (logs.size() > 0)
+            std::cout << "  log " << logs[0].getFileName() << ":\n" << logs[0].loadFileAsString() << std::endl;
     }
 
     //==========================================================================
@@ -285,6 +287,312 @@ namespace
         MFShutdown();
         CoUninitialize();
         return result;
+    }
+#endif
+
+#if JUCE_WINDOWS
+    //==========================================================================
+    // Synthetic mux tests: no camera. A software-encoded H.264 clip that is black except one
+    // white frame, and a WAV that is silent except one click at the matching moment. After
+    // the mux, the flash and the click must line up.
+
+    struct MediaFoundationScope
+    {
+        MediaFoundationScope()  { com = CoInitializeEx(nullptr, COINIT_MULTITHREADED); mf = MFStartup(MF_VERSION); }
+        ~MediaFoundationScope() { if (SUCCEEDED(mf)) MFShutdown(); if (SUCCEEDED(com)) CoUninitialize(); }
+        HRESULT com, mf;
+    };
+
+    constexpr UINT32 synthWidth = 320, synthHeight = 240, synthFps = 30;
+
+    /** Writes `frames` frames of 1/30 s, black except frame `flashFrame`, white. */
+    juce::String writeSyntheticVideo(const juce::File& file, int frames, int flashFrame)
+    {
+        using Microsoft::WRL::ComPtr;
+        file.deleteFile();
+
+        ComPtr<IMFAttributes> attrs;
+        MFCreateAttributes(&attrs, 1);
+        attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, FALSE);
+
+        ComPtr<IMFSinkWriter> writer;
+        auto hr = MFCreateSinkWriterFromURL(file.getFullPathName().toWideCharPointer(), nullptr, attrs.Get(), &writer);
+        if (FAILED(hr)) return "cannot create the writer";
+
+        ComPtr<IMFMediaType> outType, inType;
+        MFCreateMediaType(&outType);
+        outType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        outType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+        outType->SetUINT32(MF_MT_AVG_BITRATE, 1000000);
+        outType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        MFSetAttributeSize(outType.Get(), MF_MT_FRAME_SIZE, synthWidth, synthHeight);
+        MFSetAttributeRatio(outType.Get(), MF_MT_FRAME_RATE, synthFps, 1);
+        MFSetAttributeRatio(outType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+
+        MFCreateMediaType(&inType);
+        outType->CopyAllItems(inType.Get());
+        inType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+        inType->DeleteItem(MF_MT_AVG_BITRATE);
+
+        DWORD stream = 0;
+        hr = writer->AddStream(outType.Get(), &stream);
+        if (SUCCEEDED(hr)) hr = writer->SetInputMediaType(stream, inType.Get(), nullptr);
+        if (SUCCEEDED(hr)) hr = writer->BeginWriting();
+        if (FAILED(hr)) return "the H.264 encoder refused the clip";
+
+        const DWORD ySize = synthWidth * synthHeight, bytes = ySize * 3 / 2;
+        for (int i = 0; i < frames; ++i)
+        {
+            ComPtr<IMFMediaBuffer> buffer;
+            MFCreateMemoryBuffer(bytes, &buffer);
+            BYTE* data = nullptr;
+            buffer->Lock(&data, nullptr, nullptr);
+            std::memset(data, i == flashFrame ? 235 : 16, ySize);
+            std::memset(data + ySize, 128, bytes - ySize);
+            buffer->Unlock();
+            buffer->SetCurrentLength(bytes);
+
+            ComPtr<IMFSample> sample;
+            MFCreateSample(&sample);
+            sample->AddBuffer(buffer.Get());
+            sample->SetSampleTime((LONGLONG) i * 10000000 / synthFps);
+            sample->SetSampleDuration(10000000 / synthFps);
+            if (FAILED(writer->WriteSample(stream, sample.Get())))
+                return "writing frame " + juce::String(i) + " failed";
+        }
+
+        return SUCCEEDED(writer->Finalize()) ? juce::String() : juce::String("finalize failed");
+    }
+
+    /** A float WAV, silent except a 5 ms 1 kHz burst starting at clickAt seconds. */
+    bool writeSyntheticWav(const juce::File& file, double sampleRate, double seconds, double clickAt)
+    {
+        file.deleteFile();
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::AudioFormatWriter> writer(format.createWriterFor(new juce::FileOutputStream(file),
+                                                                               sampleRate, 2, 32, {}, 0));
+        if (writer == nullptr)
+            return false;
+
+        juce::AudioBuffer<float> data(2, (int) (seconds * sampleRate));
+        data.clear();
+        const auto start = (int) std::llround(clickAt * sampleRate);
+        for (int i = 0; i < (int) (0.005 * sampleRate) && start + i < data.getNumSamples(); ++i)
+            for (int ch = 0; ch < 2; ++ch)
+                data.setSample(ch, start + i, 0.8f * (float) std::sin(juce::MathConstants<double>::twoPi * 1000.0 * i / sampleRate));
+
+        return writer->writeFromAudioSampleBuffer(data, 0, data.getNumSamples());
+    }
+
+    struct MuxProbe
+    {
+        bool hasVideo = false;
+        GUID audioSubtype {};
+        std::vector<float> audio;      // decoded, interleaved
+        double audioStart = -1.0;      // time of the first decoded audio sample
+        UINT32 audioRate = 0, audioChannels = 0;
+        double duration = -1.0;   // container
+        double flashAt = -1.0;    // first bright video frame
+        double clickAt = -1.0;    // first loud audio sample
+        double audioEnd = -1.0;   // end of the last audio sample
+    };
+
+    /** Decodes both streams of an MP4. */
+    MuxProbe probeMux(const juce::File& file)
+    {
+        using Microsoft::WRL::ComPtr;
+        MuxProbe p;
+
+        ComPtr<IMFSourceReader> reader;
+        if (FAILED(MFCreateSourceReaderFromURL(file.getFullPathName().toWideCharPointer(), nullptr, &reader)))
+            return p;
+
+        PROPVARIANT var;
+        PropVariantInit(&var);
+        if (SUCCEEDED(reader->GetPresentationAttribute((DWORD) MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &var)))
+            p.duration = (double) var.uhVal.QuadPart / 1.0e7;
+        PropVariantClear(&var);
+
+        ComPtr<IMFMediaType> native;
+        GUID subtype {};
+        if (SUCCEEDED(reader->GetNativeMediaType((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, &native)))
+            p.hasVideo = SUCCEEDED(native->GetGUID(MF_MT_SUBTYPE, &subtype)) && subtype == MFVideoFormat_H264;
+        native.Reset();
+        if (SUCCEEDED(reader->GetNativeMediaType((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, &native)))
+            native->GetGUID(MF_MT_SUBTYPE, &p.audioSubtype);
+
+        ComPtr<IMFMediaType> nv12, pcm;
+        MFCreateMediaType(&nv12);
+        nv12->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        nv12->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+        reader->SetCurrentMediaType((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, nv12.Get());
+
+        MFCreateMediaType(&pcm);
+        pcm->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+        pcm->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
+        reader->SetCurrentMediaType((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, nullptr, pcm.Get());
+
+        UINT32 rateOut = 0, channels = 0;
+        ComPtr<IMFMediaType> audioType;
+        if (SUCCEEDED(reader->GetCurrentMediaType((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, &audioType)))
+        {
+            audioType->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rateOut);
+            audioType->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &channels);
+        }
+        p.audioRate = rateOut;
+        p.audioChannels = channels;
+
+        for (auto streamId : { (DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, (DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM })
+        {
+            for (;;)
+            {
+                DWORD actual = 0, flags = 0;
+                LONGLONG ts = 0;
+                ComPtr<IMFSample> sample;
+                if (FAILED(reader->ReadSample(streamId, 0, &actual, &flags, &ts, &sample))
+                    || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+                    break;
+                if (sample == nullptr)
+                    continue;
+
+                ComPtr<IMFMediaBuffer> buffer;
+                sample->ConvertToContiguousBuffer(&buffer);
+                BYTE* data = nullptr;
+                DWORD length = 0;
+                if (buffer == nullptr || FAILED(buffer->Lock(&data, nullptr, &length)))
+                    continue;
+
+                const auto t = (double) ts / 1.0e7;
+                if (streamId == (DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM)
+                {
+                    // The centre pixel of the Y plane (pitch is the width for this size).
+                    const auto centre = (size_t) (synthHeight / 2) * synthWidth + synthWidth / 2;
+                    if (p.flashAt < 0.0 && length > centre && data[centre] > 128)
+                        p.flashAt = t;
+                }
+                else if (rateOut > 0 && channels > 0)
+                {
+                    const auto* f = reinterpret_cast<const float*>(data);
+                    const auto count = (size_t) length / sizeof(float);
+                    if (p.audioStart < 0.0)
+                        p.audioStart = t;
+                    p.audio.insert(p.audio.end(), f, f + count);
+                    for (size_t i = 0; p.clickAt < 0.0 && i < count; ++i)
+                        if (std::abs(f[i]) > 0.3f)
+                            p.clickAt = t + (double) (i / channels) / rateOut;
+                    p.audioEnd = t + (double) (count / channels) / rateOut;
+                }
+                buffer->Unlock();
+            }
+        }
+        return p;
+    }
+
+    void testSyntheticMux(const juce::File& folder)
+    {
+        std::cout << "Mux of synthetic H.264 and WAV (no camera): streams, durations, A/V sync" << std::endl;
+        MediaFoundationScope mf;
+
+        const auto video = folder.getChildFile("synthetic_video.mp4");
+        const auto videoSeconds = 3.0;
+        const auto flashFrame = 30;   // video time 1.0 s
+        const auto flashTime = flashFrame / (double) synthFps;
+        const auto made = writeSyntheticVideo(video, (int) (videoSeconds * synthFps), flashFrame);
+        check(made.isEmpty() && video.existsAsFile(), "synthetic H.264 clip written " + made);
+        if (! made.isEmpty())
+            return;
+
+        // offset = video start minus audio start. Video time T is WAV time T + offset.
+        using Codec = Muxer::AudioCodec;
+        struct Case { Codec codec; double rate; double offset; };
+        std::vector<Case> cases;
+        for (const auto codec : { Codec::aac, Codec::alac })
+            for (const auto wavRate : { 48000.0, 44100.0 })
+                for (const auto offset : { 0.5, 0.0, -0.5 })
+                    cases.push_back({ codec, wavRate, offset });
+        cases.push_back({ Codec::alac, 96000.0, 0.5 });   // ALAC takes any rate
+
+        for (const auto& c : cases)
+        {
+            const auto alac = c.codec == Codec::alac;
+            const auto offset = c.offset;
+            const auto wavRate = c.rate;
+            const auto tag = juce::String(alac ? "alac_" : "aac_") + juce::String((int) wavRate) + "_" + juce::String(offset, 1);
+            const auto label = juce::String(alac ? "ALAC " : "AAC ") + juce::String(wavRate / 1000.0, 1)
+                             + " kHz, offset " + juce::String(offset, 1) + " s";
+            const auto wavSeconds = 3.5;
+            const auto wav = folder.getChildFile("synthetic_" + tag + ".wav");
+            const auto out = folder.getChildFile("synthetic_" + tag + ".mp4");
+            writeSyntheticWav(wav, wavRate, wavSeconds, flashTime + offset);
+
+            const auto r = Muxer::mux(video, wav, offset, out, c.codec, nullptr);
+            check(r.ok, label + ": mux " + (r.ok ? r.description : r.error));
+            if (! r.ok)
+                continue;
+
+            const auto p = probeMux(out);
+            // The MP4 source reports ALAC by its FourCC 'alac', not as WAVE_FORMAT_ALAC.
+            const auto alacFound = p.audioSubtype == MFAudioFormat_ALAC || p.audioSubtype.Data1 == 0x616c6163;
+            check(p.hasVideo && (alac ? alacFound : p.audioSubtype == MFAudioFormat_AAC),
+                  label + ": H.264 and " + (alac ? "ALAC" : "AAC") + " streams present (audio subtype 0x"
+                      + juce::String::toHexString((juce::int64) p.audioSubtype.Data1) + ")");
+
+            if (alac)
+            {
+                // Lossless: every decoded sample equals the WAV sample at 24-bit, at the
+                // position the offset says. One step of 24-bit is 1.2e-7.
+                juce::WavAudioFormat format;
+                std::unique_ptr<juce::AudioFormatReader> in(format.createReaderFor(new juce::FileInputStream(wav), true));
+                juce::AudioBuffer<float> src(2, (int) in->lengthInSamples);
+                in->read(&src, 0, src.getNumSamples(), 0, true, true);
+
+                double worst = 0.0;
+                const auto frames = p.audioChannels > 0 ? p.audio.size() / p.audioChannels : 0;
+                const auto skip = (juce::int64) std::llround((offset + p.audioStart) * wavRate);
+                for (size_t k = 0; k < frames; ++k)
+                    for (UINT32 ch = 0; ch < p.audioChannels; ++ch)
+                    {
+                        const auto i = (juce::int64) k + skip;
+                        const auto expected = i >= 0 && i < src.getNumSamples()
+                                                ? std::lround((double) src.getSample((int) ch, (int) i) * 8388607.0) / 8388607.0 : 0.0;
+                        worst = juce::jmax(worst, std::abs((double) p.audio[k * p.audioChannels + ch] - expected));
+                    }
+                check(frames > 0 && worst < 2.5e-7, label + ": decoded audio bit-exact at 24-bit (worst error "
+                                                     + juce::String(worst, 9) + " over " + juce::String((int) frames) + " frames)");
+            }
+            check(p.flashAt >= 0.0 && std::abs(p.flashAt - flashTime) < 0.001,
+                  label + ": flash at " + juce::String(p.flashAt, 3) + " s, expected " + juce::String(flashTime, 3));
+
+            // Video at 30 fps quantizes to 33 ms; AAC adds a little. 40 ms is under one frame
+            // plus the codec's slack, and far under the 0.5 s offsets being tested.
+            const auto skew = p.clickAt - p.flashAt;
+            check(p.clickAt >= 0.0 && std::abs(skew) < 0.040,
+                  label + ": click at " + juce::String(p.clickAt, 3) + " s, A/V skew " + juce::String(skew * 1000.0, 1) + " ms");
+
+            const auto expectedAudio = wavSeconds - offset;
+            check(std::abs(p.audioEnd - expectedAudio) < 0.1,
+                  label + ": audio ends at " + juce::String(p.audioEnd, 3) + " s, expected " + juce::String(expectedAudio, 3));
+            check(p.duration > videoSeconds - 0.1, label + ": container duration " + juce::String(p.duration, 3) + " s");
+        }
+
+        // AAC cannot take 96 kHz: the mux must fail cleanly and leave no output.
+        {
+            const auto wav = folder.getChildFile("synthetic_96k.wav");
+            const auto out = folder.getChildFile("synthetic_96k.mp4");
+            writeSyntheticWav(wav, 96000.0, 1.0, 0.5);
+            const auto r = Muxer::mux(video, wav, 0.0, out, Muxer::AudioCodec::aac, nullptr);
+            check(! r.ok && ! out.exists() && video.existsAsFile(), "AAC refuses 96 kHz, no output, input kept: " + r.error);
+        }
+
+        // An abort mid-way deletes the partial output and keeps the inputs.
+        {
+            const auto wav = folder.getChildFile("synthetic_aac_48000_0.0.wav");
+            const auto out = folder.getChildFile("synthetic_abort.mp4");
+            int polls = 0;
+            const auto r = Muxer::mux(video, wav, 0.0, out, Muxer::AudioCodec::aac, [&polls] { return ++polls > 10; });
+            check(! r.ok && ! out.exists() && video.existsAsFile() && wav.existsAsFile(),
+                  "abort removes the partial MP4, keeps inputs: " + r.error);
+        }
     }
 #endif
 
@@ -423,8 +731,8 @@ namespace
             check(seconds > 1.0, wav.getFileName() + ": " + detail + ", " + juce::String(seconds, 3) + " s, continuous ramp");
         }
 
-        for (auto& t : files(folder, "*.txt"))
-            std::cout << "  sidecar " << t.getFileName() << ":\n" << t.loadFileAsString() << std::endl;
+        for (auto& t : files(folder, "*.log"))
+            std::cout << "  log " << t.getFileName() << ":\n" << t.loadFileAsString() << std::endl;
     }
 }
 
@@ -432,17 +740,26 @@ int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juce;
 
-    // LiveCamTests --mux <video.mp4> <take.wav> <video_minus_audio_seconds> <out.mp4>
+    // LiveCamTests --mux <video.mp4> <take.wav> <video_minus_audio_seconds> <out.mp4> [alac]
     // Muxes existing files; touches no camera.
-    if (argc == 6 && juce::String(argv[1]) == "--mux")
+    if ((argc == 6 || argc == 7) && juce::String(argv[1]) == "--mux")
     {
+        const auto codec = argc == 7 && juce::String(argv[6]) == "alac" ? Muxer::AudioCodec::alac : Muxer::AudioCodec::aac;
         const auto r = Muxer::mux(juce::File(argv[2]), juce::File(argv[3]), juce::String(argv[4]).getDoubleValue(),
-                                  juce::File(argv[5]), nullptr);
+                                  juce::File(argv[5]), codec, nullptr);
         std::cout << (r.ok ? "MUX OK: " + r.description : "MUX FAILED: " + r.error) << std::endl;
         return r.ok ? 0 : 1;
     }
 
-    auto root = argc > 1 && juce::String(argv[1]) != "--no-video"
+    // LiveCamTests --list-cameras: which cameras the plugin may open. Opens none.
+    if (argc == 2 && juce::String(argv[1]) == "--list-cameras")
+    {
+        for (auto& line : VideoCapture::describeDevices())
+            std::cout << line << std::endl;
+        return 0;
+    }
+
+    auto root = argc > 1 &&juce::String(argv[1]) != "--no-video"
                   ? juce::File::getCurrentWorkingDirectory().getChildFile(argv[1])
                   : juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("LiveCamTests");
     bool withVideo = true;
@@ -460,6 +777,11 @@ int main(int argc, char* argv[])
     testLiveSetFolder();
     testClosedCamera();
     testAudioTakes(audioFolder);
+   #if JUCE_WINDOWS
+    const auto muxFolder = root.getChildFile("mux");
+    muxFolder.createDirectory();
+    testSyntheticMux(muxFolder);
+   #endif
     if (withVideo)
         testVideo(videoFolder);
 
