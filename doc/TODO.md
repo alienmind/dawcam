@@ -8,7 +8,12 @@
 - Automated test for Settings > "Keep WAV and log" off (needs a camera or a fake video take).
 - Start the H.264 encoder before the first take so the first take does not start 0.5 s late.
 - Video finalize blocks the next take's start on the camera thread. Finalize on another thread.
-- macOS: AVFoundation capture behind the same `VideoCapture` interface, plus AU.
+- macOS: AVFoundation capture behind the same `VideoCapture` interface, and a muxer
+  (AVAssetWriter). The macOS builds have never run on a Mac: load VST3 and AU in Live, check
+  pass-through and a WAV take.
+- macOS: Live set folder. `TakeFiles::liveSetFolder` looks for Log.txt under
+  `~/Library/Ableton`; on macOS Live keeps it elsewhere (check where before changing it).
+- macOS: Developer ID signing and notarization, so users do not need `xattr`.
 - AAX (experimental): load it in Pro Tools Developer and check pass-through, AutoRec and a
   take. Release Pro Tools needs PACE signing (an iLok/PACE developer account and wraptool).
 - Hot-plug: the device list refreshes only when the editor opens or the camera menu is used.
