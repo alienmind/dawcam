@@ -54,7 +54,7 @@ Standalone and runs
 The macOS build lives on the `mac` branch (not merged). There, after the CI build:
 
 ```
-installer/macos/build-pkg.sh 0.6.0 [artefact dir] [out dir]
+installer/macos/build-pkg.sh 0.6.5 [artefact dir] [out dir]
 ```
 
 Defaults: `build/DawCam_artefacts/Release`, output to `build/installer`. One component pkg
