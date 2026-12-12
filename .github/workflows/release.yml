@@ -142,4 +142,7 @@ jobs:
 
           See the README.
           EOF
-          gh release create "$GITHUB_REF_NAME" dist/*.zip --repo "$GITHUB_REPOSITORY" --title "DAWCam $GITHUB_REF_NAME" --notes-file notes.md
+          # A tag with a suffix (v0.6.0-beta1) is a pre-release, so it never becomes "Latest".
+          PRE=""
+          case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/*.zip $PRE --repo "$GITHUB_REPOSITORY" --title "DAWCam $GITHUB_REF_NAME" --notes-file notes.md
