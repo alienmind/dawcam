@@ -13,3 +13,5 @@
   take. Release Pro Tools needs PACE signing (an iLok/PACE developer account and wraptool).
 - Hot-plug: the device list refreshes only when the editor opens or the camera menu is used.
 - Check whether the MP4 frame padding seen in FACTS is the encoder or the reader.
+- Promo video for YouTube: plan in `doc/VIDEO.md` (branch `video`). Waiting for the
+  maintainer's recorded performance.
