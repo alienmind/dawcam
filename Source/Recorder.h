@@ -36,8 +36,17 @@ public:
     void setAutoRec(bool on) noexcept    { autoRec.store(on); }
     void setFollow(Follow f) noexcept    { follow.store((int) f); }
 
-    /** Nothing records unless the editor is on screen. Closing it stops the take. */
+    /** Nothing records unless the editor is on screen or background recording is active.
+        Closing the editor stops the take unless background recording is active. */
     void setEditorOpen(bool open) noexcept { editorOpen.store(open); }
+
+    /** Set by the processor, on the message thread, once it opened the camera for AutoRec
+        with the editor closed. Only AutoRec takes start in the background, never Rec. */
+    void setBackgroundActive(bool on) noexcept { backgroundActive.store(on); }
+
+    /** The AutoRec parameter is on and the transport asks for a take (Record or Play, as
+        chosen). Atomics only. */
+    bool autoRecWantsTake() const noexcept;
 
     /** The fixed folder, used when not following the Live set (or when the set is unknown). */
     void setFolder(const juce::File& folder);
@@ -59,6 +68,19 @@ public:
         then the only copy of the audio, or the way to rebuild the take. */
     void setKeepLosslessAudio(bool on) noexcept { keepLosslessAudio.store(on); }
     bool getKeepLosslessAudio() const noexcept  { return keepLosslessAudio.load(); }
+
+    /** Off (default): nothing records while the editor is closed. On: AutoRec also records
+        with the editor closed, when the take folder is set (see hasChosenFolder). */
+    void setRecordInBackground(bool on) noexcept { recordInBackground.store(on); }
+    bool getRecordInBackground() const noexcept  { return recordInBackground.load(); }
+
+    /** True when takes would go to a folder someone chose: one picked by hand, or the folder
+        of the open Live set when following it. False for the built-in default folder.
+        Reads Live's log: message or control thread only. */
+    bool hasChosenFolder() const;
+
+    /** Shown on the status pill when AutoRec did not record with the window closed. */
+    void reportBackgroundRefused();
 
     void setMp4AudioCodec(Muxer::AudioCodec c) noexcept { mp4AudioCodec.store((int) c); }
     Muxer::AudioCodec getMp4AudioCodec() const noexcept { return (Muxer::AudioCodec) mp4AudioCodec.load(); }
@@ -126,6 +148,7 @@ private:
     VideoCapture* video;
 
     std::atomic<bool> manual { false }, autoRec { true }, editorOpen { false };
+    std::atomic<bool> recordInBackground { false }, backgroundActive { false };
     std::atomic<bool> followLiveSet { true }, hostIsLive { false };
     std::atomic<bool> saveMp4 { true }, keepLosslessAudio { false };
     std::atomic<int> mp4AudioCodec { (int) Muxer::AudioCodec::aac };

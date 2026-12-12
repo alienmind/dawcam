@@ -65,6 +65,7 @@ private:
     DawCamAudioProcessor& processor;
     juce::ToggleButton saveMp4 { "Save the MP4 (video + audio)" };
     juce::ToggleButton keepLossless { "Keep the lossless audio (WAV + log)" };
+    juce::ToggleButton recordInBackground { "AutoRec with the window closed" };
     juce::Label qualityLabel { {}, "Video quality" }, audioLabel { {}, "MP4 audio" };
     juce::ComboBox quality, mp4Audio;
     IconButton closeButton;

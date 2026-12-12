@@ -10,6 +10,12 @@ namespace
     const juce::Identifier keepLosslessProperty { "keepLosslessAudio" };
     const juce::Identifier mp4AudioProperty { "mp4Audio" };          // 0 AAC, 1 ALAC
     const juce::Identifier videoQualityProperty { "videoQuality" };  // 0 standard, 1 high, 2 max
+    const juce::Identifier recordInBackgroundProperty { "recordInBackground" };
+
+    // Background AutoRec: how often the message thread looks at the transport, and how long
+    // the camera stays open after a take, so a quick stop and play does not reopen it.
+    constexpr int backgroundPollMs = 50;
+    constexpr juce::uint32 backgroundLingerMs = 3000;
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout DawCamAudioProcessor::createLayout()
@@ -36,15 +42,20 @@ DawCamAudioProcessor::DawCamAudioProcessor()
 
     recorder.setHostIsLive(juce::PluginHostType().isAbletonLive());
 
-    // The camera is not touched here: it opens in editorOpened().
+    // The camera is not touched here: it opens in editorOpened(), or in timerCallback() when
+    // AutoRec fires with the window closed and the user allowed that in Settings.
+    startTimer(backgroundPollMs);
 }
 
 DawCamAudioProcessor::~DawCamAudioProcessor()
 {
+    stopTimer();
     for (auto* id : { recId, autoRecId, followId })
         parameters.removeParameterListener(id, this);
 
     recorder.shutdown();
+    if (backgroundOn)
+        videoCapture.close();
 }
 
 void DawCamAudioProcessor::parameterChanged(const juce::String& id, float value)
@@ -132,21 +143,91 @@ void DawCamAudioProcessor::editorOpened()
 {
     JUCE_ASSERT_MESSAGE_THREAD
     editorIsOpen = true;
-    videoCapture.open(selectedCamera);
+
+    // A background take keeps going: opening the camera again would end it.
+    if (! (backgroundOn && videoCapture.isOpen()))
+        videoCapture.open(selectedCamera);
     recorder.setEditorOpen(true);
+    recorder.setBackgroundActive(false);
+    backgroundOn = false;
+    backgroundRefused = false;
+    backgroundIdleSince = 0;
 }
 
 void DawCamAudioProcessor::editorClosed()
 {
     JUCE_ASSERT_MESSAGE_THREAD
     editorIsOpen = false;
-    recorder.setEditorOpen(false);
-    videoCapture.close();
 
     // A window closed mid-take must not resume recording when it is opened again.
     if (auto* rec = parameters.getParameter(recId))
         if (rec->getValue() >= 0.5f)
             rec->setValueNotifyingHost(0.0f);
+
+    // An AutoRec take running when the window closes goes on in the background if allowed.
+    const bool keep = recorder.getRecordInBackground() && recorder.autoRecWantsTake()
+                   && recorder.hasChosenFolder();
+    if (keep)
+    {
+        backgroundOn = true;
+        backgroundIdleSince = 0;
+        recorder.setBackgroundActive(true);
+        recorder.setEditorOpen(false);
+        return;
+    }
+
+    recorder.setEditorOpen(false);
+    videoCapture.close();
+}
+
+void DawCamAudioProcessor::timerCallback()
+{
+    if (editorIsOpen)
+        return;
+
+    const bool wanted = recorder.getRecordInBackground() && recorder.autoRecWantsTake();
+
+    if (wanted)
+    {
+        backgroundIdleSince = 0;
+        if (backgroundOn || backgroundRefused)
+            return;
+
+        // Reads Live's log, so only once per transport run.
+        if (! recorder.hasChosenFolder())
+        {
+            backgroundRefused = true;
+            recorder.reportBackgroundRefused();
+            return;
+        }
+
+        // The camera first: a take that starts before it is open gets no video.
+        if (recorder.getSaveMp4())
+            videoCapture.open(selectedCamera);
+        backgroundOn = true;
+        recorder.setBackgroundActive(true);
+        return;
+    }
+
+    backgroundRefused = false;
+    if (! backgroundOn || recorder.getStatus().recording)
+        return;
+
+    const auto now = juce::Time::getMillisecondCounter();
+    if (backgroundIdleSince == 0)
+        backgroundIdleSince = now;
+    else if (now - backgroundIdleSince >= backgroundLingerMs)
+        stopBackground();
+}
+
+void DawCamAudioProcessor::stopBackground()
+{
+    recorder.setBackgroundActive(false);
+    backgroundOn = false;
+    backgroundIdleSince = 0;
+    // Finalizes a take the camera thread is still closing; the file is kept.
+    if (videoCapture.isOpen())
+        videoCapture.close();
 }
 
 juce::String DawCamAudioProcessor::getSelectedCamera() const
@@ -164,6 +245,7 @@ void DawCamAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     state.setProperty(keepLosslessProperty, recorder.getKeepLosslessAudio(), nullptr);
     state.setProperty(mp4AudioProperty, (int) recorder.getMp4AudioCodec(), nullptr);
     state.setProperty(videoQualityProperty, (int) videoQuality, nullptr);
+    state.setProperty(recordInBackgroundProperty, recorder.getRecordInBackground(), nullptr);
 
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
@@ -193,6 +275,7 @@ void DawCamAudioProcessor::setStateInformation(const void* data, int sizeInBytes
     recorder.setMp4AudioCodec((int) state.getProperty(mp4AudioProperty, 0) == 1 ? Muxer::AudioCodec::alac
                                                                                  : Muxer::AudioCodec::aac);
     setVideoQuality((VideoCapture::Quality) juce::jlimit(0, 2, (int) state.getProperty(videoQualityProperty, 1)));
+    recorder.setRecordInBackground((bool) state.getProperty(recordInBackgroundProperty, false));
 
     // A set saved while recording must not start recording the moment it loads.
     if (auto* rec = parameters.getParameter(recId))
