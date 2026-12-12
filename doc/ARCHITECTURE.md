@@ -1,13 +1,60 @@
 # Architecture
 
+## Design decisions
+
+- **Pass-through only.** `processBlock` never writes to the buffer and reports zero latency.
+  It reads the play head and copies the block into a lock-free FIFO when a take is active:
+  no locks, allocation, file or device I/O on the audio thread.
+- **Own FIFO, not JUCE's `ThreadedWriter`.** Its `write()` signals a `WaitableEvent`, which
+  takes a mutex on the audio thread.
+- **Media Foundation directly, not JUCE's `CameraDevice`.** On Windows that records WMV through
+  DirectShow at a fixed 894,960 bit/s (FACTS).
+- **Capture engine with GPU frames.** An `IMFSourceReader` with system memory frames crashed
+  Windows on an Intel Lunar Lake built-in camera (FACTS). One stream of frames feeds both the
+  preview and the encoder, so they never fight over the camera.
+- **Camera only while the editor is open.** Nothing records in the background. Closing the
+  window ends the take and releases the camera.
+- **Record separately, mux after.** Audio goes to a WAV and video to `<base>_video.mp4` on their
+  own threads. After the take a worker builds the final MP4 aligned by the measured offset.
+  The WAV is the lossless master and the fallback when the mux fails.
+- **Measured sync, not sample accurate.** Both sides are stamped with QPC; the audio time is
+  when the host handed over the block, before the output latency.
+
+## Files of a take
+
+```
+dawcam_YYYYMMDD_HHMMSS.mp4         final: H.264 copied + AAC 192 kbit/s or ALAC 24-bit
+dawcam_YYYYMMDD_HHMMSS_video.mp4   camera output, deleted after a good mux
+dawcam_YYYYMMDD_HHMMSS.wav         audio through the plugin, 32-bit float, host rate
+dawcam_YYYYMMDD_HHMMSS.log         formats, lengths, video_start_minus_audio_start_ms, errors
+```
+
+The WAV and `.log` are kept when the user asks (Keep the lossless audio), when the MP4 is off
+(audio only), or when the mux fails or is impossible: they are needed to rebuild the take.
+
+## Source layout
+
+```
+Source/
+  PluginProcessor.h/.cpp   pass-through, parameters, state
+  PluginEditor.h/.cpp      preview, controls, Settings and About panels
+  AudioCapture.h/.cpp      audio thread -> FIFO -> WAV writer thread
+  VideoCapture.h/.cpp      Media Foundation camera, preview, H.264 writer
+  Recorder.h/.cpp          when takes start and stop, take .log, short clip removal
+  Muxer.h/.cpp             final MP4: H.264 copy + AAC or ALAC
+  TakeFiles.h/.cpp         file names, Live set folder
+resources/about_logo.jpg   embedded with juce_add_binary_data
+tests/DawCamTests.cpp     runs the capture code without a host
+```
+
 ## Threads
 
 | Thread | Owner | Does |
 |---|---|---|
 | Host audio thread | host | `processBlock`: reads the play head, pushes the block to `AudioCapture` |
-| LiveCam audio writer | `AudioCapture` | polls the FIFOs every 5 ms, writes WAV files |
-| LiveCam camera | `VideoCapture` | Media Foundation: reads frames, makes the preview, writes MP4 |
-| LiveCam control | `Recorder` | polls inputs every 10 ms, starts, stops and finishes takes |
+| DawCam audio writer | `AudioCapture` | polls the FIFOs every 5 ms, writes WAV files |
+| DawCam camera | `VideoCapture` | Media Foundation: reads frames, makes the preview, writes MP4 |
+| DawCam control | `Recorder` | polls inputs every 10 ms, starts, stops and finishes takes |
 | Message thread | host | editor; reads published state, posts requests |
 
 ## Audio path
@@ -35,7 +82,7 @@ thread after it drains:
 
 ## Video path
 
-The camera thread does not exist until the editor opens. `LiveCamAudioProcessorEditor`'s
+The camera thread does not exist until the editor opens. `DawCamAudioProcessorEditor`'s
 constructor calls `processor.editorOpened()`, which calls `VideoCapture::open(selectedCamera)`
 (starting the thread) and `Recorder::setEditorOpen(true)`. The destructor calls
 `editorClosed()`: the Recorder stops wanting a take, `VideoCapture::close()` finalizes the
@@ -63,7 +110,7 @@ Each frame:
 - If the editor is open, it is turned into a preview of at most 640 pixels wide (BT.601).
   `IMF2DBuffer2::Lock2DSize` gives the real pitch and copies a GPU texture to memory.
 - If a take is active, its timestamp is rebased to zero and it goes to an `IMFSinkWriter`
-  (H.264 High profile, bitrate 0.25 bits per pixel per frame, 2 to 40 Mbit/s). The writer tries
+  (H.264 High profile, bitrate from the quality setting, 2 to 50 Mbit/s). The writer tries
   hardware encoders first, given the same D3D11 device so they read the textures directly, and
   falls back to software.
 
@@ -96,3 +143,37 @@ new one starts if still wanted.
 
 File names come from the start time to the second. If any of `.wav`, `.mp4`, `.log` (or a `.txt` from older versions) exists, or
 the name equals the previous take's, `_2`, `_3`... is appended.
+
+## Mux
+
+The `DawCam mux` ThreadPool job (`Muxer.cpp`) runs after both sides of a take are closed. It
+copies the H.264 samples as they are and encodes the WAV to AAC 192 kbit/s (44.1 or 48 kHz
+only) or ALAC 24-bit (any rate), shifted by `video_start_minus_audio_start_ms`. On success it
+deletes `_video.mp4`. On failure it keeps every input and writes the reason to the `.log`.
+
+## Alignment
+
+Video and audio start from the same trigger but not at the same instant: the camera needs up
+to a frame, and the first take after loading also waits for the H.264 encoder to start (about
+0.5 s). Measured offsets in tests were -65 to +100 ms after the first take.
+
+## Output folder
+
+In Ableton Live the default folder is `<folder of the open set>/DawCam`. Live gives plugins
+no set path, so `TakeFiles::liveSetFolder` reads the last `Loading document` line of Live's
+Log.txt. Choosing a folder by hand turns this off. Other hosts use `Videos/DawCam`.
+
+## Tests
+
+`DawCamTests [folder] [--no-video]` records takes with a fake audio thread and, without
+`--no-video`, the real camera, then reads the files back. It always runs the synthetic mux
+tests: a generated H.264 clip and WAV muxed with AAC and ALAC at 44.1, 48 and 96 kHz, checked
+for A/V sync within 0.1 ms and, for ALAC, bit-exact audio. Also:
+`DawCamTests --list-cameras` (opens none) and
+`DawCamTests --mux <video.mp4> <take.wav> <offset_s> <out.mp4> [alac]`.
+
+## Release
+
+`.github/workflows/release.yml` runs on a pushed tag `v*`: it builds the VST3, the experimental
+AAX (unsigned) and the tests on `windows-latest`, runs the tests with `--no-video` (a failure
+does not block the release), zips both plugins and creates the GitHub release.
