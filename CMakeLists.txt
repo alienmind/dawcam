@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 
+# macOS: one universal binary for Apple Silicon and Intel. Must be set before project().
+# JUCE 8 runs on macOS 10.11 and later; current Xcode cannot target below 10.13.
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
+
 project(DawCam VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -19,14 +24,20 @@ FetchContent_MakeAvailable(JUCE)
 option(DAWCAM_COPY_AFTER_BUILD "Install plugins to the system after building" OFF)
 option(DAWCAM_BUILD_TESTS "Build the DawCamTests console app" ON)
 
+# AU exists only on macOS. AAX is EXPERIMENTAL on both platforms: built with the AAX SDK
+# bundled in JUCE 8, never tested in Pro Tools. Release Pro Tools only loads PACE-signed AAX
+# plugins; this build is unsigned, so it loads only in Pro Tools Developer.
+if(APPLE)
+    set(DAWCAM_FORMATS VST3 AU AAX Standalone)
+else()
+    set(DAWCAM_FORMATS VST3 AAX Standalone)
+endif()
+
 juce_add_plugin(DawCam
     COMPANY_NAME "AlienMind"
     PLUGIN_MANUFACTURER_CODE Jlpz
     PLUGIN_CODE Dcam
-    # AAX is EXPERIMENTAL: built with the AAX SDK bundled in JUCE 8, never tested in Pro Tools.
-    # Release Pro Tools only loads PACE-signed AAX plugins; this build is unsigned, so it loads
-    # only in Pro Tools Developer.
-    FORMATS VST3 AAX Standalone
+    FORMATS ${DAWCAM_FORMATS}
     PRODUCT_NAME "DawCam"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
