@@ -1,6 +1,7 @@
 #include "AudioAlign.h"
 
 #include <juce_dsp/juce_dsp.h>
+#include <algorithm>
 #include <complex>
 
 namespace AudioAlign
@@ -36,7 +37,7 @@ namespace AudioAlign
 
             double mean = 0.0;
             for (auto v : out) mean += v;
-            mean /= juce::jmax<size_t>(1, out.size());
+            mean /= (double) std::max<size_t>(1, out.size());  // juce::jmax<size_t> fails on macOS: juce_dsp's SIMD jmax gets instantiated
             for (auto& v : out) v -= (float) mean;
             return out;
         }
