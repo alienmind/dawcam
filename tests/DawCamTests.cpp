@@ -19,6 +19,7 @@
 #include "Edit/EditModel.h"
 #include "Edit/EditRender.h"
 #include "Edit/MediaIO.h"
+#include "Edit/TakeLibrary.h"
 
 #include <thread>
 
@@ -849,8 +850,102 @@ namespace
         const auto click2 = findClick(swapped);
         // AAC adds its own delay (Muxer writes it as is): within 50 ms is the measured range of that.
         check(std::abs(click2 - 1.0) < 0.05, "the other sound is lined up: click at " + juce::String(click2, 4) + " s");
+
+        std::cout << "Takes screen: extracting the audio of an MP4" << std::endl;
+
+        auto wavInfo = [](const juce::File& f, double& seconds, int& bits, bool& isFloat)
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::AudioFormatReader> r(format.createReaderFor(f.createInputStream().release(), true));
+            if (r == nullptr)
+                return false;
+            seconds = (double) r->lengthInSamples / r->sampleRate;
+            bits = (int) r->bitsPerSample;
+            isFloat = r->usesFloatingPointData;
+            return true;
+        };
+
+        // The ALAC take: its WAV is kept, so the audio goes to _audio.wav and the click stays exact.
+        const auto extracted = TakeLibrary::audioOutputFor(take);
+        check(extracted.getFileName() == "Jam_20261212_214500_audio.wav", "next to the kept WAV: " + extracted.getFileName());
+        double lastExtract = 0.0;
+        auto x = MediaIO::extractAudio(take, extracted, [&](double p) { lastExtract = p; }, nullptr);
+        double seconds = 0.0;
+        int bits = 0;
+        bool isFloat = false;
+        const bool readable = wavInfo(extracted, seconds, bits, isFloat);
+        check(x.isEmpty() && readable && bits == 32 && isFloat && seconds > 3.0 && seconds < 3.6 && lastExtract == 1.0,
+              "ALAC to a 32-bit float WAV, " + juce::String(seconds, 3) + " s " + x);
+        const auto clickX = findClick(extracted);
+        check(std::abs(clickX - 1.0) < 0.002, "extracted ALAC keeps the click at " + juce::String(clickX, 4) + " s");
+
+        // The AAC render.
+        const auto extractedAac = TakeLibrary::audioOutputFor(swapped);
+        x = MediaIO::extractAudio(swapped, extractedAac, nullptr, nullptr);
+        const auto clickAac = findClick(extractedAac);
+        check(x.isEmpty() && extractedAac.getFileName() == "Jam_20261212_214500_edit_2.wav" && std::abs(clickAac - 1.0) < 0.05,
+              "AAC extracted to " + extractedAac.getFileName() + ", click at " + juce::String(clickAac, 4) + " s " + x);
+
+        // Stopped at once: nothing written, no temporary file left.
+        const auto before = folder.findChildFiles(juce::File::findFiles, false).size();
+        const auto stopped = folder.getChildFile("stopped.wav");
+        x = MediaIO::extractAudio(take, stopped, nullptr, [] { return true; });
+        check(x == "stopped" && ! stopped.exists() && folder.findChildFiles(juce::File::findFiles, false).size() == before,
+              "a stopped extraction leaves nothing: " + x);
+
+        x = MediaIO::extractAudio(video, folder.getChildFile("none.wav"), nullptr, nullptr);
+        check(x.contains("no audio") && ! folder.getChildFile("none.wav").exists(), "a video without sound: " + x);
     }
 #endif
+
+    /** The Takes screen's file work, on empty stand-in files: list, names, rename. */
+    void testTakeLibrary(const juce::File& folder)
+    {
+        std::cout << "Takes screen: listing and renaming" << std::endl;
+
+        auto make = [&](const juce::String& name, int secondsAgo)
+        {
+            const auto f = folder.getChildFile(name);
+            f.replaceWithText("x");
+            f.setLastModificationTime(juce::Time::getCurrentTime() - juce::RelativeTime::seconds(secondsAgo));
+            return f;
+        };
+        const auto take = make("Song_20261220_100000.mp4", 30);
+        make("Song_20261220_100000.wav", 30);
+        make("Song_20261220_100000.log", 30);
+        const auto edit = make("Song_20261220_100000_edit_2.mp4", 10);
+        make("Song_20261220_110000_video.mp4", 5);
+        const auto other = make("Random Noises.mp4", 20);
+
+        const auto list = TakeLibrary::scan(folder);
+        check(list.size() == 3, "3 takes listed, the camera's _video.mp4 left out: " + juce::String(list.size()));
+        if (list.size() == 3)
+        {
+            check(list[0].mp4 == edit && list[1].mp4 == other && list[2].mp4 == take, "newest first");
+            check(list[0].isEdit && ! list[1].isEdit && ! list[2].isEdit, "edited takes marked");
+            check(list[2].hasWav && ! list[1].hasWav, "kept WAV seen");
+        }
+
+        check(TakeLibrary::audioOutputFor(other).getFileName() == "Random Noises.wav", "audio goes to <name>.wav");
+        check(TakeLibrary::audioOutputFor(take).getFileName() == "Song_20261220_100000_audio.wav",
+              "a kept WAV is not replaced: " + TakeLibrary::audioOutputFor(take).getFileName());
+        make("Song_20261220_100000_audio.wav", 1);
+        check(TakeLibrary::audioOutputFor(take).getFileName() == "Song_20261220_100000_audio_2.wav", "then _audio_2");
+
+        juce::File renamed;
+        auto e = TakeLibrary::rename(take, "Salt Caves take 1", renamed);
+        check(e.isEmpty() && renamed.getFileName() == "Salt Caves take 1.mp4"
+              && folder.getChildFile("Salt Caves take 1.wav").existsAsFile() && folder.getChildFile("Salt Caves take 1.log").existsAsFile()
+              && ! take.exists() && ! take.withFileExtension("wav").exists(),
+              "rename moves the MP4, its WAV and its .log " + e);
+
+        e = TakeLibrary::rename(other, "Salt Caves take 1", renamed);
+        check(e.contains("already exists") && other.existsAsFile(), "a taken name is refused, nothing moves: " + e);
+        e = TakeLibrary::rename(other, "a/b", renamed);
+        check(e.isNotEmpty() && other.existsAsFile(), "a name with a slash is refused: " + e);
+        e = TakeLibrary::rename(other, "  ", renamed);
+        check(e.isNotEmpty(), "an empty name is refused");
+    }
 
     void testClosedCamera()
     {
@@ -1060,6 +1155,11 @@ int main(int argc, char* argv[])
    #endif
     testEditModel();
     testAudioAlign();
+    {
+        const auto libraryFolder = root.getChildFile("library");
+        libraryFolder.createDirectory();
+        testTakeLibrary(libraryFolder);
+    }
    #if JUCE_WINDOWS
     const auto editFolder = root.getChildFile("edit");
     editFolder.createDirectory();

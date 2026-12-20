@@ -4,6 +4,39 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "EditorComponent.h"
+#include "TakesComponent.h"
+
+/** Two tabs: Edit (one take) and Takes (the files of a folder). */
+class MainComponent : public juce::TabbedComponent
+{
+public:
+    MainComponent() : juce::TabbedComponent(juce::TabbedButtonBar::TabsAtTop)
+    {
+        const auto background = juce::Colour(0xff17181c);
+        addTab("Edit", background, &editor, false);
+        addTab("Takes", background, &takes, false);
+        takes.onEdit = [this](const juce::File& file)
+        {
+            editor.openTake(file);
+            setCurrentTabIndex(0);
+        };
+        setTabBarDepth(30);
+        setSize(editor.getWidth(), editor.getHeight() + getTabBarDepth());
+    }
+
+    // The tabs point at the members: clear them before the members go.
+    ~MainComponent() override { clearTabs(); }
+
+    void openTake(const juce::File& file)
+    {
+        editor.openTake(file);
+        takes.showTake(file);
+        setCurrentTabIndex(0);
+    }
+
+    EditorComponent editor;
+    TakesComponent takes;
+};
 
 class EditorWindow : public juce::DocumentWindow
 {
@@ -11,7 +44,7 @@ public:
     EditorWindow() : juce::DocumentWindow("DawCam Editor", juce::Colour(0xff17181c), juce::DocumentWindow::allButtons)
     {
         setUsingNativeTitleBar(true);
-        setContentOwned(editor = new EditorComponent(), true);
+        setContentOwned(main = new MainComponent(), true);
         setResizable(true, true);
         setResizeLimits(900, 640, 10000, 10000);
         centreWithSize(getWidth(), getHeight());
@@ -20,7 +53,7 @@ public:
 
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
 
-    EditorComponent* editor = nullptr;
+    MainComponent* main = nullptr;
 };
 
 class EditorApplication : public juce::JUCEApplication
@@ -58,7 +91,7 @@ private:
         const auto path = commandLine.trim().unquoted();
         const juce::File file = juce::File::isAbsolutePath(path) ? juce::File(path) : juce::File();
         if (window != nullptr && file.existsAsFile())
-            window->editor->openTake(file);
+            window->main->openTake(file);
     }
 
     juce::LookAndFeel_V4 lookAndFeel;

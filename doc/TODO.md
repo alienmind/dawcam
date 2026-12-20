@@ -1,10 +1,8 @@
 # TODO
 
-- Takes screen in DawCam Editor: list the takes of a folder (the set's DawCam folder by default)
-  with length, size and whether a WAV is kept, and basic operations on one: extract the audio
-  from the MP4 to a WAV (for takes saved without "Keep the lossless audio"; the result is the
-  decoded AAC, not the original), open, rename, show in Explorer, delete to the Recycle Bin.
-  Asked after a take whose WAV was deleted was needed (2026-12-20).
+- Test the Takes tab of DawCam Editor by hand: list, lengths, Extract audio on a real take,
+  rename, Recycle Bin, a take open in the Edit tab while renamed (expected: refused).
+- Takes tab: a menu in the plugin to open it on the take folder.
 
 - Remember the last chosen camera globally (a `juce::PropertiesFile` in the user's app data),
   and use it when a set has none saved: a new set or a new instance opens the first camera,

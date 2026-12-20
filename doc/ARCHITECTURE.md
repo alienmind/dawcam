@@ -238,6 +238,15 @@ hands the file to the open window.
   60 s of the take against up to 30 min of the other file with one FFT, normalised by the
   other's energy under the take at each lag. Good to 0.25 ms. The result is where in the other
   file the first video frame is.
+- **Takes tab** (`TakesComponent`, file work in `TakeLibrary`): lists `*.mp4` of a folder
+  except the camera's `<base>_video.mp4`, newest first; the folder is kept in
+  `%APPDATA%\DawCam\DawCam Editor.settings`, default `Videos\DawCam`, and follows a take
+  opened from the plugin. Lengths come from a `MediaIO::VideoReader` per file on a worker thread.
+  Rename and the Recycle Bin move `<base>.mp4`, `.wav` and `.log` together; a rename that fails
+  half way moves the done ones back. `MediaIO::extractAudio` decodes the first audio track with
+  a source reader and streams it to a 32-bit float WAV through a `juce::TemporaryFile`, so a
+  stopped or failed run leaves nothing. It writes `<base>.wav`, or `<base>_audio.wav` when a
+  kept WAV has that name.
 
 ## Tests
 

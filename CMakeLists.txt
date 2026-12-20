@@ -69,6 +69,7 @@ set(DAWCAM_EDIT_SOURCES
     Source/Edit/AudioAlign.cpp
     Source/Edit/MediaIO.cpp
     Source/Edit/EditRender.cpp
+    Source/Edit/TakeLibrary.cpp
 )
 
 target_sources(DawCam PRIVATE
@@ -116,6 +117,7 @@ if(WIN32)
         Editor/Main.cpp
         Editor/EditorComponent.cpp
         Editor/FramePlayer.cpp
+        Editor/TakesComponent.cpp
         Source/Muxer.cpp
         ${DAWCAM_EDIT_SOURCES}
     )

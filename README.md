@@ -79,6 +79,13 @@ it, and never changes the take: it writes `<take>_edit.mp4` next to it.
   sound; the start can also be set by hand.
 - **Render** re-encodes the picture (H.264) and writes the sound as AAC or lossless ALAC.
 
+The **Takes** tab lists the MP4s of a folder (length, size, date, whether the WAV was kept) and
+does the small jobs: `Edit` opens one in the Edit tab, `Extract audio` saves its sound as a WAV
+next to it, `Rename...` renames the MP4 with its WAV and .log, `Show in folder`, and
+`Move to Recycle Bin` (with its WAV and .log). `Extract audio` is for a take saved without
+`Keep the lossless audio`: the WAV is the MP4's AAC decoded, close to the original but not the
+same file.
+
 The preview has no sound yet.
 
 ## Known limitations
