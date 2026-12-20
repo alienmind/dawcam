@@ -33,12 +33,22 @@ export type PromoProps = {
 };
 
 /**
- * Music gains. Measured: the performance's music is about -9.6 dBFS RMS, the voice about -16.5. `alone` puts the
- * music near -18, `underVoice` about 15 dB under the voice, `hit` is the moment Play starts it.
+ * Music gains. Measured: the performance's music is about -9.6 dBFS RMS (a dense master), the voice about -20 in
+ * the render. `alone` puts the music near -25, 5 dB over the intro bed and under the voice, `hit` a little louder
+ * when Play starts it, `underVoice` about 15 dB under the voice.
  */
-const MUSIC = { alone: 0.38, underVoice: 0.08, hit: 0.5 };
+const MUSIC = { alone: 0.17, underVoice: 0.045, hit: 0.24 };
 /** The intro bed before Play, tmp/background.wav: measured -30 dBFS RMS, left there alone and ducked about 7 dB under the voice. */
 const BED = { src: 'source/background.wav', alone: 1.0, underVoice: 0.45, fadeOut: 0.3 };
+/** After Stop the bed comes back from its drums (first hit measured at 3.77 s), fading in as the performance fades out. */
+const BED_AFTER_STOP = { from: 3.7, fadeIn: 0.3 };
+/**
+ * The ending: the bed stops on the last word ("e u" starts 3.86 s into 07-end.wav, measured) and only a delay's
+ * repeats go on, one every half second (a beat at 120), each `feedback` times the last. Built from delayed copies of
+ * the bed that only sound after the cut, which is what a delay's wet signal does when its input stops.
+ */
+const LAST_WORD = 3.86;
+const ECHO = { delay: 0.5, feedback: 0.55, repeats: 8, level: 0.9 };
 const DUCK_ATTACK = 0.15; // seconds: the music is down before the first word
 const DUCK_RELEASE = 0.45;
 const FONT = 'Inter, "Segoe UI", system-ui, sans-serif';
@@ -153,6 +163,23 @@ export const Promo = ({ scenes, performanceStart }: PromoProps) => {
     const v = BED.alone + (BED.underVoice - BED.alone) * speaking(t);
     return v * interpolate(t, [recT - BED.fadeOut, recT], [1, 0], clamp);
   };
+  const last = scenes[scenes.length - 1];
+  const cutT = last ? last.from / fps + last.voiceDelay + LAST_WORD : Infinity;
+  const ramp = 0.03;
+  // Relative to the after-Stop Sequences: f is a frame of the bed's own clock, which starts on Stop.
+  const bedAfterStopVolume = (f: number) => {
+    const t = stopT + f / fps;
+    const v = BED.alone + (BED.underVoice - BED.alone) * speaking(t);
+    return v * interpolate(t, [stopT, stopT + BED_AFTER_STOP.fadeIn], [0, 1], clamp) * interpolate(t, [cutT - ramp, cutT], [1, 0], clamp);
+  };
+  // Repeat k plays the bed k delays late, only for what the bed played before the cut, and only after the cut.
+  const echoVolume = (k: number) => (f: number) => {
+    const t = stopT + f / fps;
+    const heard = t + k * ECHO.delay;
+    return ECHO.level * Math.pow(ECHO.feedback, k - 1)
+      * interpolate(t, [cutT - ramp, cutT], [1, 0], clamp)
+      * interpolate(heard, [cutT - ramp, cutT], [0, 1], clamp);
+  };
 
   return (
     <AbsoluteFill style={{ backgroundColor: '#000' }}>
@@ -182,6 +209,19 @@ export const Promo = ({ scenes, performanceStart }: PromoProps) => {
         <Sequence from={0} durationInFrames={Math.max(1, recFrame)}>
           <Audio src={staticFile(BED.src)} volume={bedVolume} />
         </Sequence>
+      ) : null}
+
+      {savedScene ? (
+        <>
+          <Sequence from={stopFrame}>
+            <Audio src={staticFile(BED.src)} startFrom={Math.round(BED_AFTER_STOP.from * fps)} volume={bedAfterStopVolume} />
+          </Sequence>
+          {Array.from({ length: ECHO.repeats }, (_, i) => i + 1).map((k) => (
+            <Sequence key={`echo${k}`} from={stopFrame + Math.round(k * ECHO.delay * fps)}>
+              <Audio src={staticFile(BED.src)} startFrom={Math.round(BED_AFTER_STOP.from * fps)} volume={echoVolume(k)} />
+            </Sequence>
+          ))}
+        </>
       ) : null}
 
       {/* The music is the performance's sound, from Play to Stop, in step with the preview. */}
