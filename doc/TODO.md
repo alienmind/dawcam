@@ -1,5 +1,11 @@
 # TODO
 
+- Takes screen in DawCam Editor: list the takes of a folder (the set's DawCam folder by default)
+  with length, size and whether a WAV is kept, and basic operations on one: extract the audio
+  from the MP4 to a WAV (for takes saved without "Keep the lossless audio"; the result is the
+  decoded AAC, not the original), open, rename, show in Explorer, delete to the Recycle Bin.
+  Asked after a take whose WAV was deleted was needed (2026-12-20).
+
 - Remember the last chosen camera globally (a `juce::PropertiesFile` in the user's app data),
   and use it when a set has none saved: a new set or a new instance opens the first camera,
   usually the built-in one. The per-set camera (`cameraProperty`) still wins.
