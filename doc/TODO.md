@@ -2,7 +2,6 @@
 
 - Test the Takes tab of DawCam Editor by hand: list, lengths, Extract audio on a real take,
   rename, Recycle Bin, a take open in the Edit tab while renamed (expected: refused).
-- Takes tab: a menu in the plugin to open it on the take folder.
 
 - Remember the last chosen camera globally (a `juce::PropertiesFile` in the user's app data),
   and use it when a set has none saved: a new set or a new instance opens the first camera,
