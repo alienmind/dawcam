@@ -47,6 +47,7 @@ The WAV and `.log` are kept when the user asks (Keep the lossless audio), when t
 Source/
   PluginProcessor.h/.cpp   pass-through, parameters, state
   PluginEditor.h/.cpp      preview, controls, Settings and About panels
+  Theme.h/.cpp             the look of the plugin and of DawCam Editor (doc/DESIGN.md)
   AudioCapture.h/.cpp      audio thread -> FIFO -> WAV writer thread
   VideoCapture.h/.cpp      Media Foundation camera, preview, H.264 writer
   Recorder.h/.cpp          when takes start and stop, take .log, short clip removal
@@ -59,8 +60,9 @@ Source/
     AudioAlign             where a take sits in another recording (cross-correlation)
     EditRender             one edited MP4: frames drawn and re-encoded, sound cut and faded, mux
 Editor/                    DawCam Editor app: window, preview, frame player thread
-resources/about_logo.jpg   embedded with juce_add_binary_data
-tests/DawCamTests.cpp     runs the capture code without a host
+resources/                 logo, icon and fonts, embedded with juce_add_binary_data
+tests/DawCamTests.cpp      runs the capture code without a host
+tests/DawCamSnapshot.cpp   draws the windows to PNG files, with SnapshotFakes for the camera
 ```
 
 ## Threads
@@ -113,7 +115,7 @@ editor closed, when `Recorder::autoRecWantsTake()` turns true it checks
 read from Live's log; not the built-in default). If there is one it calls
 `VideoCapture::open()` and then `Recorder::setBackgroundActive(true)`, so the take is queued
 on a camera that accepts it; the video starts once the camera delivers, about a second later,
-and the mux aligns it with the measured offset. If not, the status pill says so and nothing
+and the mux aligns it with the measured offset. If not, the status line says so and nothing
 records. 3 s after the take ends with no new one, the timer calls `VideoCapture::close()`.
 Closing the editor during an AutoRec take keeps the camera and the take when the setting allows
 it. Opening the editor during a background take keeps the camera open instead of reopening it.

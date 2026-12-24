@@ -39,7 +39,7 @@ file is only the house rules, the things not derivable from the code.
    it 3 s after the take. Rec never records with the editor closed.
 5. **Never invent a JUCE API name or behaviour.** Read the pinned source in
    `build/_deps/juce-src/modules/`. The same goes for Media Foundation: check the SDK headers.
-6. **Fail visibly.** An error the user needs goes to the editor's status pill or the take's
+6. **Fail visibly.** An error the user needs goes to the editor's status line or the take's
    `.log`. `DBG` output does not exist in a Release build.
 7. **Do not install the plugin unasked.** `DAWCAM_COPY_AFTER_BUILD` is OFF by default. Do not
    launch Live or the Standalone on the maintainer's machine without asking: the Standalone can
@@ -92,6 +92,8 @@ one line on what is expected to still be broken.
 
 - `doc/TODO.md` is the only list of unfinished work. Delete an item when it lands.
 - `doc/ARCHITECTURE.md` holds mechanisms: threads, FIFOs, take lifecycle.
+- `doc/DESIGN.md` holds the look: colours and what each means, type, shapes. Use `Source/Theme.h`,
+  never a loose colour or font.
 - `doc/FACTS.md` holds measurements: what JUCE, Media Foundation, cameras and hosts did.
 - `README.md` is for a person deciding whether to use this.
 

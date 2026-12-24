@@ -60,8 +60,9 @@ Pro Tools Developer can load it.
 Camera, folder and settings are saved with the project. Rec, AutoRec and the follow mode can
 be automated.
 
-A red ring shows while recording. The status pill says Ready, REC, Saved, or the error. Takes
-shorter than 1 second are deleted.
+While a take is recorded the frame around the picture turns red and says REC. The line under the
+picture says what happens now: Ready, Recording, Saved, or the error. Takes shorter than 1 second
+are deleted.
 
 ## DAWCam Editor
 
@@ -129,4 +130,4 @@ How it works: [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md). Measurements:
 ## License
 
 [MIT](LICENSE). JUCE is used under its AGPLv3 option. Distributing binaries brings in AGPLv3
-obligations.
+obligations. The Inter font in `resources/fonts` is under the SIL Open Font License.

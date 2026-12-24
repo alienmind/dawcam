@@ -1,5 +1,8 @@
 # TODO
 
+- Look at the new interface in Live at 100 % and 150 % display scale, and at DawCam Editor's
+  window: hover, menus, tooltips, resizing, a real camera picture. On a Mac too.
+
 - Test the Takes tab of DawCam Editor by hand: list, lengths, Extract audio on a real take,
   rename, Recycle Bin, a take open in the Edit tab while renamed (expected: refused).
 
@@ -29,7 +32,7 @@
   for me), run the macOS pkg on a Mac, run install.sh on a Linux host once a Linux build exists.
 - Sign the Windows installer (SmartScreen) and sign and notarize the macOS pkg (Gatekeeper).
 - Test background AutoRec in Live: window closed, folder chosen, AutoRec on Record; also with
-  no chosen folder (status pill error), closing the window mid-take, opening it mid-take.
+  no chosen folder (status line error), closing the window mid-take, opening it mid-take.
 - 4K capture: list each camera's formats (size, fps, subtype) in `DawCamTests --list-cameras`
   and record them in FACTS. Check which subtype the cameras give at 4K (MJPG costs CPU to
   decode). Measure CPU and `EngineMailbox::droppedFrames` at 1080p and 4K. Maybe a resolution

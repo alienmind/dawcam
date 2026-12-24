@@ -1,10 +1,10 @@
 #include "TakesComponent.h"
 
 #include "Edit/MediaIO.h"
+#include "Theme.h"
 
 namespace
 {
-    const juce::Colour accent { 0xffe5484d };
     const juce::String folderKey { "takesFolder" };
 
     class Job : public juce::Thread
@@ -32,19 +32,21 @@ namespace
     }
 }
 
-TakesComponent::TakesComponent()
+TakesComponent::TakesComponent(const juce::File& settingsFile)
 {
     juce::PropertiesFile::Options options;
     options.applicationName = "DawCam Editor";
     options.filenameSuffix = ".settings";
     options.folderName = "DawCam";
     options.osxLibrarySubFolder = "Application Support";
-    properties = std::make_unique<juce::PropertiesFile>(options);
+    properties = settingsFile == juce::File() ? std::make_unique<juce::PropertiesFile>(options)
+                                              : std::make_unique<juce::PropertiesFile>(settingsFile, options);
 
     addAndMakeVisible(folderButton);
     folderButton.onClick = [this] { chooseFolder(); };
     addAndMakeVisible(folderLabel);
-    folderLabel.setColour(juce::Label::textColourId, juce::Colours::white.withAlpha(0.7f));
+    folderLabel.setFont(ui::font(12.5f));
+    folderLabel.setColour(juce::Label::textColourId, ui::dim);
     folderLabel.setMinimumHorizontalScale(0.6f);
     addAndMakeVisible(refreshButton);
     refreshButton.onClick = [this] { refresh(); };
@@ -56,8 +58,9 @@ TakesComponent::TakesComponent()
     header.addColumn("Size", size, 90, 60, 140, juce::TableHeaderComponent::notSortable);
     header.addColumn("Saved", date, 150, 100, 240, juce::TableHeaderComponent::notSortable);
     header.addColumn("WAV kept", wav, 90, 60, 140, juce::TableHeaderComponent::notSortable);
-    table.setRowHeight(26);
-    table.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff17181c));
+    header.setStretchToFitActive(true);
+    table.setRowHeight(32);
+    table.setHeaderHeight(30);
 
     for (auto* b : { &editButton, &extractButton, &renameButton, &showButton, &trashButton })
         addAndMakeVisible(*b);
@@ -86,6 +89,7 @@ TakesComponent::TakesComponent()
     addAndMakeVisible(progress);
     progress.setPercentageDisplay(true);
     addAndMakeVisible(status);
+    status.setFont(ui::font(12.5f));
     status.setJustificationType(juce::Justification::centredLeft);
 
     auto saved = juce::File(properties->getValue(folderKey));
@@ -217,7 +221,7 @@ void TakesComponent::updateButtons()
 void TakesComponent::setStatus(const juce::String& text, bool isError)
 {
     status.setText(text, juce::dontSendNotification);
-    status.setColour(juce::Label::textColourId, isError ? accent : juce::Colours::white.withAlpha(0.8f));
+    status.setColour(juce::Label::textColourId, isError ? ui::amber : ui::text);
 }
 
 void TakesComponent::extractAudio()
@@ -273,6 +277,7 @@ void TakesComponent::renameSelected()
     auto* box = new juce::AlertWindow("Rename the take", "The WAV and .log of the take are renamed with it.",
                                       juce::MessageBoxIconType::NoIcon, this);
     box->addTextEditor("name", mp4.getFileNameWithoutExtension(), "New name");
+    box->getTextEditor("name")->setIndents(8, 2);
     box->addButton("Rename", 1, juce::KeyPress(juce::KeyPress::returnKey));
     box->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
 
@@ -332,15 +337,19 @@ int TakesComponent::getNumRows()
     return entries.size();
 }
 
-void TakesComponent::paintRowBackground(juce::Graphics& g, int row, int, int, bool isSelected)
+void TakesComponent::paintRowBackground(juce::Graphics& g, int, int w, int h, bool isSelected)
 {
     if (isSelected)
-        g.fillAll(accent.withAlpha(0.35f));
-    else if (row % 2 != 0)
-        g.fillAll(juce::Colours::white.withAlpha(0.03f));
+    {
+        g.fillAll(ui::cyan.withAlpha(0.1f));
+        g.setColour(ui::cyan);
+        g.fillRoundedRectangle(1.0f, 6.0f, 3.0f, (float) h - 12.0f, 1.5f);
+    }
+    g.setColour(ui::lineColour);
+    g.fillRect(0, h - 1, w, 1);
 }
 
-void TakesComponent::paintCell(juce::Graphics& g, int row, int column, int w, int h, bool)
+void TakesComponent::paintCell(juce::Graphics& g, int row, int column, int w, int h, bool isSelected)
 {
     if (! juce::isPositiveAndBelow(row, entries.size()))
         return;
@@ -361,9 +370,9 @@ void TakesComponent::paintCell(juce::Graphics& g, int row, int column, int w, in
         case wav:    text = e.hasWav ? "yes" : "-"; break;
         default:     break;
     }
-    g.setColour(juce::Colours::white.withAlpha(0.9f));
-    g.setFont(14.0f);
-    g.drawText(text, 6, 0, w - 10, h, column == name ? juce::Justification::centredLeft : juce::Justification::centred, true);
+    g.setColour(column == name || isSelected ? ui::text : ui::dim);
+    g.setFont(ui::font(13.0f, column == name && isSelected ? ui::Weight::semiBold : ui::Weight::regular));
+    g.drawText(text, 12, 0, w - 16, h, juce::Justification::centredLeft, true);
 }
 
 void TakesComponent::cellDoubleClicked(int row, int, const juce::MouseEvent&)
@@ -399,14 +408,15 @@ void TakesComponent::visibilityChanged()
 
 void TakesComponent::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff17181c));
+    g.fillAll(ui::background);
+    ui::drawCard(g, tableCard.toFloat());
 }
 
 void TakesComponent::resized()
 {
-    auto area = getLocalBounds().reduced(12, 10);
+    auto area = getLocalBounds().reduced(12, 0).withTrimmedBottom(10);
 
-    auto top = area.removeFromTop(30);
+    auto top = area.removeFromTop(32);
     folderButton.setBounds(top.removeFromLeft(110));
     refreshButton.setBounds(top.removeFromRight(100));
     folderLabel.setBounds(top.reduced(8, 0));
@@ -426,5 +436,6 @@ void TakesComponent::resized()
     trashButton.setBounds(buttons.removeFromRight(180));
     area.removeFromBottom(8);
 
-    table.setBounds(area);
+    tableCard = area;
+    table.setBounds(area.reduced(6, 4));
 }

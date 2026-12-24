@@ -77,25 +77,25 @@ private:
     juce::TextButton openButton { "Open a take..." };
     juce::Label fileLabel;
 
-    juce::Label titleHeading { {}, "Title" };
+    juce::Label titleHeading { {}, "TITLE" };
     juce::ToggleButton titleOn { "Show a title" };
     juce::TextEditor titleText;
-    juce::Slider titleSize { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::Slider titleSize { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
 
-    juce::Label pictureHeading { {}, "Picture" };
+    juce::Label pictureHeading { {}, "PICTURE" };
     juce::TextButton pictureButton { "Choose a picture..." };
     juce::TextButton pictureRemove { "Remove" };
-    juce::Slider pictureSize { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::Slider pictureSize { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
 
-    juce::Label whenHeading { {}, "When" };
+    juce::Label whenHeading { {}, "WHEN" };
     juce::ToggleButton atIntro { "At the start" }, atOutro { "At the end" };
-    juce::Slider overlaySeconds { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::Slider overlaySeconds { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
 
-    juce::Label fadeHeading { {}, "Fade from and to black" };
-    juce::Slider fadeIn { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-    juce::Slider fadeOut { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::Label fadeHeading { {}, "FADE FROM AND TO BLACK" };
+    juce::Slider fadeIn { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
+    juce::Slider fadeOut { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
 
-    juce::Label soundHeading { {}, "Sound" };
+    juce::Label soundHeading { {}, "SOUND" };
     juce::Label soundLabel;
     juce::TextButton soundButton { "Use another file..." };
     juce::TextButton soundReset { "Use the take's" };
@@ -114,7 +114,10 @@ private:
     std::atomic<bool> busy { false }, abortWork { false };
     std::unique_ptr<juce::Thread> worker;
     juce::File lastOutput;
-    juce::Rectangle<int> panelArea;
+
+    // Drawn by paint, placed by resized.
+    std::vector<juce::Rectangle<int>> cards;
+    juce::Rectangle<int> titleSizeCaption, pictureSizeCaption;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EditorComponent)
 };

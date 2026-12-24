@@ -10,7 +10,8 @@ class TakesComponent : public juce::Component,
                        private juce::Timer
 {
 public:
-    TakesComponent();
+    /** settingsFile is where the last folder is remembered: the user's own file when none is given. */
+    explicit TakesComponent(const juce::File& settingsFile = {});
     ~TakesComponent() override;
 
     /** Shows the folder a take is in, and selects it. */
@@ -70,6 +71,7 @@ private:
     std::atomic<bool> extracting { false }, abortExtract { false };
     std::atomic<double> extractProgress { 0.0 };
     juce::File lastExtracted;
+    juce::Rectangle<int> tableCard;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TakesComponent)
 };
