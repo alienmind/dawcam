@@ -41,6 +41,8 @@ public:
     ~EditorComponent() override;
 
     void openTake(const juce::File& file);
+    /** Called after a take is opened, from any route: Open..., a drop, the plugin, the Takes tab. */
+    std::function<void(const juce::File&)> onTakeOpened;
 
     void paint(juce::Graphics&) override;
     void resized() override;

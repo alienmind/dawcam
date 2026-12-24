@@ -289,6 +289,8 @@ void EditorComponent::openTake(const juce::File& file)
     updateControls();
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
         window->setName("DawCam Editor - " + file.getFileName());
+    if (onTakeOpened != nullptr)
+        onTakeOpened(file);
 }
 
 void EditorComponent::frameArrived()

@@ -113,9 +113,16 @@ void TakesComponent::stopWorkers()
 
 void TakesComponent::showTake(const juce::File& mp4)
 {
+    const auto listed = [&]
+    {
+        for (const auto& e : entries)
+            if (e.mp4 == mp4)
+                return true;
+        return false;
+    };
     if (mp4.getParentDirectory() != folder)
         setFolder(mp4.getParentDirectory());
-    else
+    else if (! listed())
         refresh();
     for (int i = 0; i < entries.size(); ++i)
         if (entries[i].mp4 == mp4)
@@ -144,7 +151,7 @@ void TakesComponent::refresh()
     table.repaint();
     if (! extracting.load())
         setStatus(! folder.isDirectory() ? folder.getFullPathName() + " does not exist"
-                  : entries.isEmpty()    ? "No MP4 in this folder"
+                  : entries.isEmpty()    ? "No MP4 in this folder. Folder... picks another"
                                          : juce::String(entries.size()) + (entries.size() == 1 ? " take" : " takes"));
     updateButtons();
 

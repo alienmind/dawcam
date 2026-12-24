@@ -15,6 +15,8 @@ public:
         const auto background = juce::Colour(0xff17181c);
         addTab("Edit", background, &editor, false);
         addTab("Takes", background, &takes, false);
+        // Every way into the Edit tab also points the Takes tab at that take's folder.
+        editor.onTakeOpened = [this](const juce::File& file) { takes.showTake(file); };
         takes.onEdit = [this](const juce::File& file)
         {
             editor.openTake(file);
@@ -30,7 +32,6 @@ public:
     void openTake(const juce::File& file)
     {
         editor.openTake(file);
-        takes.showTake(file);
         setCurrentTabIndex(0);
     }
 
