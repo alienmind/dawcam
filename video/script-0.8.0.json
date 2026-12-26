@@ -1,0 +1,63 @@
+{
+  "title": "DAWCam 0.8.0",
+  "language": "en",
+  "note": "The published ad (script.json) with the windows of 0.8.0, then the Takes tab and DAWCam Editor. It says what DAWCam is and what it does, and names no DAW. The windows are real, drawn by DawCamSnapshot. The performance is \"2026.06 Dark Cyber Jam\".",
+  "scenes": [
+    {
+      "id": "01-hook",
+      "voice": "DAWCam is a DAW plugin that lets you record your jams, and keeps the video in sync.",
+      "overlay": "title"
+    },
+    {
+      "id": "02-insert",
+      "voice": "Drop DAWCam at the end of your master bus.",
+      "overlay": "insert"
+    },
+    {
+      "id": "03-autorec",
+      "voice": "Hit play, and it records with you. Camera and sound, together.",
+      "overlay": "rec"
+    },
+    {
+      "id": "04-perform",
+      "voice": "",
+      "overlay": "perform",
+      "seconds": 5
+    },
+    {
+      "id": "05-quality",
+      "voice": "Up to 4K video, and lossless audio if you want it.",
+      "overlay": "quality"
+    },
+    {
+      "id": "06-saved",
+      "voice": "Stop, and it's already one MP4, in sync.",
+      "overlay": "saved"
+    },
+    {
+      "id": "07-takes",
+      "voice": "All your takes are in one list. Rename them, or extract the audio.",
+      "overlay": "takes"
+    },
+    {
+      "id": "08-edit",
+      "voice": "Add a title, your logo and a fade. No video editor needed.",
+      "overlay": "edit"
+    },
+    {
+      "id": "09-swap",
+      "voice": "Swap in a better mix, and DAWCam lines it up.",
+      "overlay": "swap"
+    },
+    {
+      "id": "10-render",
+      "voice": "Render, and it's ready to share.",
+      "overlay": "render"
+    },
+    {
+      "id": "11-end",
+      "voice": "DAWCam. Free and open source, at alienmind dot e u.",
+      "overlay": "end"
+    }
+  ]
+}

@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "shots8": "node scripts/shots.mjs",
+    "render8": "remotion render src/index.ts Promo8 ../tmp/promo8/out/dawcam-0.8.0.mp4 --public-dir=../tmp/promo8 --codec=h264 --crf=18 --audio-codec=aac --audio-bitrate=320k",
     "voice": "node scripts/make_voice_elevenlabs.mjs",
     "studio": "remotion studio src/index.ts --public-dir=../tmp/promo",
     "render": "remotion render src/index.ts Promo ../tmp/promo/out/promo.mp4 --public-dir=../tmp/promo --codec=h264 --crf=18 --audio-codec=aac --audio-bitrate=320k",

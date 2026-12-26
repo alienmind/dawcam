@@ -3,6 +3,8 @@
 // log nor the settings of DawCam Editor.
 //
 // Usage: DawCamSnapshot <output folder> [name]     name draws only the states that contain it
+//        DawCamSnapshot <output folder> --video plugin|editor <material>
+//        The pictures of the promo, from real takes: see video/scripts/shots.mjs, which makes the material.
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -258,6 +260,152 @@ namespace
             save(trash, "editor-dialog-trash");
         }
     }
+
+    //==============================================================================
+    /** Waits until the text is on a label, or gives up. */
+    bool waitForLabel(juce::Component& parent, const juce::String& text, int ms)
+    {
+        const std::function<bool(juce::Component&)> shown = [&](juce::Component& c)
+        {
+            if (auto* label = dynamic_cast<juce::Label*>(&c))
+                if (label->getText().contains(text))
+                    return true;
+            for (auto* child : c.getChildren())
+                if (shown(*child))
+                    return true;
+            return false;
+        };
+        for (const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) ms; juce::Time::getMillisecondCounter() < end;)
+        {
+            if (shown(parent))
+                return true;
+            pump(20);
+        }
+        std::cout << "FAILED waiting for: " << text << std::endl;
+        ++failures;
+        return false;
+    }
+
+    /** The folder of this computer stays out of the video. */
+    void hideFolder(juce::Component& parent, const juce::File& folder)
+    {
+        for (auto* c : parent.getChildren())
+        {
+            if (auto* label = dynamic_cast<juce::Label*>(c))
+                if (label->getText() == folder.getFullPathName())
+                    label->setText("D:\\Music\\Takes", juce::dontSendNotification);
+            hideFolder(*c, folder);
+        }
+    }
+
+    void press(juce::Component& parent, const juce::String& text)
+    {
+        if (auto* b = button(parent, text); b != nullptr && b->onClick != nullptr)
+            return b->onClick();
+        std::cout << "FAILED no button: " << text << std::endl;
+        ++failures;
+    }
+
+    /** The plugin on what is in frames/: ready for the first 4 s, then the host plays and it records. */
+    void videoOfPlugin(const juce::File& material)
+    {
+        constexpr int readyFrames = 60;   // PLAY_FRAME in video/src/Promo8.tsx
+        auto frames = material.getChildFile("frames").findChildFiles(juce::File::findFiles, false, "*.jpg");
+        frames.sort();
+        SnapshotFakes::camera.name = "Webcam";
+        plugin("record-last", 0, 0, [&](DawCamAudioProcessor& p, juce::Component& e)
+        {
+            for (int i = 0; i < frames.size(); ++i)
+            {
+                p.recorder.setTransport(true, i >= readyFrames, false);
+                SnapshotFakes::camera.picture = juce::ImageFileFormat::loadFrom(frames[i]);
+                ++SnapshotFakes::camera.serial;
+                pump(40);
+                save(e, "record-" + juce::String(i).paddedLeft('0', 4));
+            }
+        });
+        SnapshotFakes::camera.name = "Webcam";
+        plugin("settings", 0, 0, [](DawCamAudioProcessor&, juce::Component& e)
+        {
+            panel<SettingsPanel>(e).refresh();
+            panel<SettingsPanel>(e).setVisible(true);
+        });
+    }
+
+    /** What the promo shows, done by the program itself on real files: takes/, a mix and a picture. */
+    void videoOfEditor(const juce::File& material)
+    {
+        const auto folder = material.getChildFile("takes");
+        const auto take = [&](const char* name) { return folder.getChildFile(name); };
+        ui::Look lookAndFeel;
+        juce::LookAndFeel::setDefaultLookAndFeel(&lookAndFeel);
+        {
+            MainComponent main(workFolder.getChildFile("snapshot.settings"));
+            const auto shoot = [&](const juce::String& name)
+            {
+                pump(400);
+                hideFolder(main, folder);
+                save(main, name);
+            };
+            const auto untitled = take("Untitled_20261215_201133.mp4"), good = take("Night bass riff.mp4");
+            main.takes.showTake(untitled);
+            main.setCurrentTabIndex(1);
+            pump(1500);
+            shoot("takes-0");
+            untitled.moveFileTo(good);
+            main.takes.showTake(good);
+            shoot("takes-1");
+            press(main, "Extract audio");
+            for (int i = 0; i < 600 && button(main, "Extract audio") == nullptr; ++i)
+                pump(50);
+            shoot("takes-2");
+        }
+        {
+            MainComponent main(workFolder.getChildFile("snapshot.settings"));
+            main.openTake(take("Dark Cyber Jam_20261212_214500.mp4"));
+            pump(700);
+            press(main, "Play");
+            pump(2500);
+            for (int i = 0; i < 40 && button(main, "Pause") == nullptr; ++i)   // the label follows on a timer
+                pump(50);
+            press(main, "Pause");
+            auto* title = dynamic_cast<juce::ToggleButton*>(button(main, "Show a title"));
+            title->setToggleState(false, juce::dontSendNotification);
+            title->onClick();
+            pump(400);
+            save(main, "edit-0");
+            title->setToggleState(true, juce::dontSendNotification);
+            title->onClick();
+            pump(400);
+            save(main, "edit-1");
+            main.editor.filesDropped({ material.getChildFile("picture.png").getFullPathName() }, 0, 0);
+            pump(400);
+            save(main, "edit-2");
+            main.editor.filesDropped({ material.getChildFile("Dark Cyber Jam (new mix).wav").getFullPathName() }, 0, 0);
+            pump(60);
+            save(main, "swap-0");
+            waitForLabel(main, "Lined up", 60000);
+            pump(200);
+            save(main, "swap-1");
+            press(main, "Render");
+            for (int i = 0; i < 200 && ! button(main, "Render"); ++i)
+            {
+                pump(250);
+                if (i < 40)
+                    save(main, "render-" + juce::String(i).paddedLeft('0', 2));
+            }
+            waitForLabel(main, "Saved ", 1000);
+            pump(200);
+            save(main, "render-done");
+        }
+        juce::AlertWindow box("Rename the take", "The WAV and .log of the take are renamed with it.", juce::MessageBoxIconType::NoIcon);
+        box.addTextEditor("name", "Night bass riff", "New name");
+        box.getTextEditor("name")->setIndents(8, 2);
+        box.addButton("Rename", 1);
+        box.addButton("Cancel", 0);
+        save(box, "dialog-rename");
+        juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+    }
 }
 
 int main(int argc, char* argv[])
@@ -270,9 +418,21 @@ int main(int argc, char* argv[])
     juce::ScopedJuceInitialiser_GUI juce;
     outputFolder = juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]);
     outputFolder.createDirectory();
-    only = argc > 2 ? argv[2] : "";
+    const bool video = argc > 4 && juce::String(argv[2]) == "--video";
+    only = argc > 2 && ! video ? argv[2] : "";
     workFolder = juce::File::createTempFile("DawCamSnapshot");
     workFolder.createDirectory();
+
+    if (video)
+    {
+        const auto material = juce::File::getCurrentWorkingDirectory().getChildFile(argv[4]);
+        if (juce::String(argv[3]) == "plugin")
+            videoOfPlugin(material);
+        else
+            videoOfEditor(material);
+        workFolder.deleteRecursively();
+        return failures == 0 ? 0 : 1;
+    }
 
     pluginStates();
     controls();
