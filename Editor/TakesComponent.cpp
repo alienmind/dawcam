@@ -251,6 +251,7 @@ void TakesComponent::extractAudio()
                 return;
             auto& self = *safe;
             self.extracting = false;
+            self.refresh();   // first: it writes the number of takes in the status and forgets the extracted file
             if (error.isEmpty())
             {
                 self.lastExtracted = out;
@@ -262,7 +263,7 @@ void TakesComponent::extractAudio()
                 self.progressValue = 0.0;
                 self.setStatus("Audio not extracted: " + error, error != "stopped");
             }
-            self.refresh();
+            self.updateButtons();
         });
     });
     extractWorker->startThread();

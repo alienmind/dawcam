@@ -51,8 +51,9 @@ juce::String VideoCapture::getError() const { return SnapshotFakes::camera.error
 void VideoCapture::setPreviewWanted(bool) noexcept {}
 juce::Image VideoCapture::getPreview(int& serial) const
 {
-    serial = SnapshotFakes::camera.hasPicture ? 1 : 0;
-    return SnapshotFakes::camera.hasPicture ? impl->picture : juce::Image();
+    const auto& c = SnapshotFakes::camera;
+    serial = c.hasPicture ? c.serial : 0;
+    return ! c.hasPicture ? juce::Image() : c.picture.isValid() ? c.picture : impl->picture;
 }
 void VideoCapture::startRecording(std::shared_ptr<VideoTake>) {}
 void VideoCapture::stopRecording(std::shared_ptr<VideoTake> take)

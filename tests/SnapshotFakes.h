@@ -9,6 +9,8 @@ namespace SnapshotFakes
     {
         juce::String name { "Integrated Camera" }, error;
         bool hasPicture = true;
+        juce::Image picture;   // a real picture in place of the drawn one
+        int serial = 1;
     };
     extern Camera camera;
 
