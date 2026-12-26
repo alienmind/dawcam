@@ -2,8 +2,9 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
+#include "Theme.h"
 
-/** A small button drawn from a path, for the overlay icons. */
+/** A small button drawn from a path, with an optional word next to it. */
 class IconButton : public juce::Button
 {
 public:
@@ -11,10 +12,12 @@ public:
 
     IconButton(const juce::String& name, Painter p) : juce::Button(name), painter(std::move(p)) {}
 
+    void setCaption(const juce::String& c) { if (c != caption) { caption = c; repaint(); } }
     void paintButton(juce::Graphics&, bool highlighted, bool down) override;
 
 private:
     Painter painter;
+    juce::String caption;
 };
 
 /** Manual record toggle. Red while any take is recording. */
@@ -70,6 +73,7 @@ private:
     juce::Label qualityLabel { {}, "Video quality" }, audioLabel { {}, "MP4 audio" };
     juce::ComboBox quality, mp4Audio;
     IconButton closeButton;
+    juce::Rectangle<int> card, takeTitle, automaticTitle;
 };
 
 class DawCamAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -80,7 +84,6 @@ public:
     ~DawCamAudioProcessorEditor() override;
 
     void paint(juce::Graphics&) override;
-    void paintOverChildren(juce::Graphics&) override;
     void resized() override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -93,6 +96,10 @@ private:
     void nextCamera();
     void openEditor(const juce::File& take);
     juce::String statusText(const Recorder::Status&) const;
+    juce::String hintText(const Recorder::Status&) const;
+
+    // Before every component, so it is destroyed after them.
+    ui::Look look;
 
     DawCamAudioProcessor& processor;
 
@@ -101,7 +108,7 @@ private:
     juce::String cameraError, cameraName;
     Recorder::Status status;
 
-    juce::Rectangle<int> titleArea, statusArea;
+    juce::Rectangle<int> logoArea, pictureArea, statusArea, autoRecArea;
 
     juce::Label cameraLabel;
     IconButton switchButton, folderButton, editButton, settingsButton, aboutButton;

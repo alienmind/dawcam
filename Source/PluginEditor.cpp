@@ -5,13 +5,10 @@ namespace
 {
     constexpr int timerHz = 30;
 
-    const juce::Colour recRed { 0xffe5484d };
-    const juce::Colour overlayFill = juce::Colours::black.withAlpha(0.45f);
-
-    juce::Font uiFont(float size, bool bold = false)
-    {
-        return juce::Font(juce::FontOptions(size, bold ? juce::Font::bold : juce::Font::plain));
-    }
+    // Below this height the status line lies over the picture instead of under it.
+    constexpr int lowHeight = 340;
+    // Below this width the buttons next to AutoRec show only their icons.
+    constexpr int narrowWidth = 540;
 
     void paintFolder(juce::Graphics& g, juce::Rectangle<float> r)
     {
@@ -96,7 +93,7 @@ namespace
     void paintHelp(juce::Graphics& g, juce::Rectangle<float> r)
     {
         g.drawEllipse(r.reduced(0.7f), 1.4f);
-        g.setFont(uiFont(r.getHeight() * 0.75f, true));
+        g.setFont(ui::font(r.getHeight() * 0.7f, ui::Weight::bold));
         g.drawText("?", r, juce::Justification::centred);
     }
 
@@ -111,38 +108,57 @@ namespace
 //==============================================================================
 void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
 {
-    const auto bounds = getLocalBounds().toFloat();
-    g.setColour(overlayFill);
-    g.fillRoundedRectangle(bounds, 4.0f);
+    auto bounds = getLocalBounds().toFloat();
+    const auto over = isEnabled() && (highlighted || down);
+    g.setColour(ui::raised.brighter(over ? (down ? 0.2f : 0.1f) : 0.0f).withMultipliedAlpha(isEnabled() ? 1.0f : 0.45f));
+    g.fillRoundedRectangle(bounds.reduced(0.5f), ui::controlCorner);
+    g.setColour(over ? ui::faint : ui::lineColour.brighter(0.15f));
+    g.drawRoundedRectangle(bounds.reduced(0.5f), ui::controlCorner, 1.0f);
 
-    auto alpha = isEnabled() ? (highlighted || down ? 0.95f : 0.7f) : 0.3f;
-    g.setColour(juce::Colours::white.withAlpha(alpha));
-    const auto side = juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.58f;
-    painter(g, bounds.withSizeKeepingCentre(side, side));
+    g.setColour((over ? ui::text : ui::dim).withMultipliedAlpha(isEnabled() ? 1.0f : 0.4f));
+    const auto side = juce::jmin(16.0f, juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.58f);
+    if (caption.isEmpty())
+    {
+        painter(g, bounds.withSizeKeepingCentre(side, side));
+        return;
+    }
+    const auto f = ui::font(12.5f, ui::Weight::semiBold);
+    const auto width = juce::GlyphArrangement::getStringWidth(f, caption);
+    bounds = bounds.withSizeKeepingCentre(side + 7.0f + width + 1.0f, bounds.getHeight());
+    painter(g, bounds.removeFromLeft(side).withSizeKeepingCentre(side, side));
+    g.setColour(ui::text.withMultipliedAlpha(isEnabled() ? 1.0f : 0.4f));
+    g.setFont(f);
+    g.drawText(caption, bounds.withTrimmedLeft(7.0f), juce::Justification::centredLeft, false);
 }
 
 void RecButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
 {
-    auto bounds = getLocalBounds().toFloat();
-    g.setColour(recording ? recRed : overlayFill);
-    g.fillRoundedRectangle(bounds, 4.0f);
-    if (! recording)
+    // Solid red: this button records. Outlined: AutoRec does, or nothing.
+    const bool on = getToggleState();
+    const bool solid = on && recording;
+    const auto over = highlighted || down;
+    const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(solid ? ui::red.brighter(over ? 0.12f : 0.0f)
+                      : ui::raised.overlaidWith(ui::red.withAlpha((recording ? 0.24f : 0.1f) + (over ? 0.1f : 0.0f))));
+    g.fillRoundedRectangle(bounds, ui::controlCorner);
+    if (! solid)
     {
-        g.setColour(juce::Colours::white.withAlpha(highlighted || down ? 0.4f : 0.2f));
-        g.drawRoundedRectangle(bounds.reduced(0.5f), 4.0f, 1.0f);
+        g.setColour(ui::red.withAlpha(recording || over ? 1.0f : 0.6f));
+        g.drawRoundedRectangle(bounds, ui::controlCorner, 1.0f);
     }
 
-    const bool on = getToggleState();
-    auto content = bounds.reduced(8.0f, 0.0f);
-    const auto dot = content.removeFromLeft(10.0f).withSizeKeepingCentre(9.0f, 9.0f);
+    const juce::String label = on ? "Stop" : "Rec";
+    const auto f = ui::font(getHeight() > 36 ? 16.0f : 13.0f, ui::Weight::bold);
+    const auto mark = getHeight() > 36 ? 13.0f : 10.0f;
+    auto content = bounds.withSizeKeepingCentre(mark + 8.0f + juce::GlyphArrangement::getStringWidth(f, label) + 1.0f, bounds.getHeight());
+    const auto dot = content.removeFromLeft(mark).withSizeKeepingCentre(mark, mark);
+    g.setColour(solid ? ui::background : ui::red);
+    if (on) g.fillRoundedRectangle(dot.reduced(1.0f), 2.0f);
+    else    g.fillEllipse(dot);
 
-    g.setColour(recording ? juce::Colours::white : recRed);
-    if (on) g.fillEllipse(dot);
-    else    g.drawEllipse(dot, 1.4f);
-
-    g.setColour(juce::Colours::white);
-    g.setFont(uiFont(12.0f, true));
-    g.drawText(on ? "Stop" : "Rec", content.withTrimmedLeft(5.0f), juce::Justification::centredLeft);
+    g.setColour(solid ? ui::background : ui::text);
+    g.setFont(f);
+    g.drawText(label, content.withTrimmedLeft(8.0f), juce::Justification::centredLeft, false);
 }
 
 //==============================================================================
@@ -150,8 +166,7 @@ AboutPanel::AboutPanel()
     : logo(juce::ImageCache::getFromMemory(BinaryData::about_logo_jpg, BinaryData::about_logo_jpgSize)),
       closeButton("Close", paintClose)
 {
-    link.setFont(uiFont(12.0f), false);
-    link.setColour(juce::HyperlinkButton::textColourId, juce::Colours::white.withAlpha(0.7f));
+    link.setFont(ui::font(12.5f), false);
     addAndMakeVisible(link);
 
     closeButton.setTooltip("Close");
@@ -161,35 +176,36 @@ AboutPanel::AboutPanel()
 
 void AboutPanel::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colours::black.withAlpha(0.94f));
+    // The colour behind the logo picture, so its edges do not show.
+    g.fillAll(ui::background);
 
     if (logo.isValid())
         g.drawImage(logo, logoArea.toFloat(), juce::RectanglePlacement::centred);
 
     auto area = textArea;
 
-    g.setColour(juce::Colours::white);
-    g.setFont(uiFont(18.0f, true));
+    g.setColour(ui::text);
+    g.setFont(ui::font(17.0f, ui::Weight::bold));
     g.drawText("DawCam", area.removeFromTop(24), juce::Justification::centred);
 
-    g.setColour(juce::Colours::white.withAlpha(0.7f));
-    g.setFont(uiFont(12.0f));
+    g.setColour(ui::dim);
+    g.setFont(ui::font(12.5f));
     g.drawText("by AlienMind", area.removeFromTop(18), juce::Justification::centred);
 
     area.removeFromTop(6);
-    g.setColour(juce::Colours::white.withAlpha(0.12f));
+    g.setColour(ui::lineColour);
     g.fillRect(area.removeFromTop(1).withSizeKeepingCentre(40, 1));
 
     area.removeFromTop(30);  // link
-    g.setColour(juce::Colours::white.withAlpha(0.45f));
-    g.setFont(uiFont(11.0f));
+    g.setColour(ui::dim);
+    g.setFont(ui::font(11.5f));
     g.drawText("v" DAWCAM_VERSION " - (c) 2026 AlienMind", area.removeFromTop(16), juce::Justification::centred);
     g.drawText("VST3, AAX (experimental)   MP4 (H.264 + AAC or ALAC), WAV", area.removeFromTop(16), juce::Justification::centred);
 }
 
 void AboutPanel::resized()
 {
-    closeButton.setBounds(getWidth() - 30, 8, 22, 22);
+    closeButton.setBounds(getWidth() - 40, 12, 28, 28);
 
     // Text block: title 24, author 18, gap 6, rule 1, link 30, two lines of 16.
     constexpr int textHeight = 24 + 18 + 6 + 1 + 30 + 16 + 16;
@@ -222,9 +238,6 @@ SettingsPanel::SettingsPanel(DawCamAudioProcessor& p)
                             "Only while this window is open. Off: open it with the editor button.");
     for (auto* t : { &saveMp4, &keepLossless, &recordInBackground, &openInEditor })
     {
-        t->setColour(juce::ToggleButton::textColourId, juce::Colours::white.withAlpha(0.9f));
-        t->setColour(juce::ToggleButton::tickColourId, juce::Colours::white);
-        t->setColour(juce::ToggleButton::tickDisabledColourId, juce::Colours::white.withAlpha(0.5f));
         t->onClick = [this] { apply(); };
         addAndMakeVisible(t);
     }
@@ -241,18 +254,15 @@ SettingsPanel::SettingsPanel(DawCamAudioProcessor& p)
 
     for (auto* box : { &quality, &mp4Audio })
     {
-        box->setColour(juce::ComboBox::backgroundColourId, overlayFill);
-        box->setColour(juce::ComboBox::outlineColourId, juce::Colours::white.withAlpha(0.2f));
-        box->setColour(juce::ComboBox::textColourId, juce::Colours::white);
-        box->setColour(juce::ComboBox::arrowColourId, juce::Colours::white.withAlpha(0.7f));
         box->onChange = [this] { apply(); };
         addAndMakeVisible(box);
     }
 
     for (auto* l : { &qualityLabel, &audioLabel })
     {
-        l->setFont(uiFont(12.0f));
-        l->setColour(juce::Label::textColourId, juce::Colours::white.withAlpha(0.8f));
+        l->setFont(ui::font(12.5f));
+        l->setColour(juce::Label::textColourId, ui::dim);
+        l->setBorderSize({ 0, 0, 0, 4 });
         addAndMakeVisible(l);
     }
 
@@ -263,26 +273,36 @@ SettingsPanel::SettingsPanel(DawCamAudioProcessor& p)
 
 void SettingsPanel::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colours::black.withAlpha(0.94f));
-    g.setColour(juce::Colours::white);
-    g.setFont(uiFont(15.0f, true));
-    g.drawText("Settings", getLocalBounds().reduced(16, 0).withHeight(40), juce::Justification::centredLeft);
-
+    ui::drawDialog(g, getLocalBounds(), card, "Settings");
+    if (! takeTitle.isEmpty())
+    {
+        ui::drawTitle(g, "Each take", takeTitle.toFloat());
+        ui::drawTitle(g, "Automatic", automaticTitle.toFloat());
+    }
 }
 
 void SettingsPanel::resized()
 {
-    closeButton.setBounds(getWidth() - 30, 8, 22, 22);
-    const auto w = juce::jmin(360, getWidth() - 32);
-    saveMp4.setBounds(16, 42, w, 24);
-    keepLossless.setBounds(16, 68, w, 24);
+    const bool low = getHeight() < lowHeight;
+    const auto row = low ? 28 : 32, title = low ? 0 : 26;
+    card = getLocalBounds().withSizeKeepingCentre(juce::jmin(440, getWidth() - 16), 44 + 2 * title + 6 * row + (low ? 6 : 24));
+    closeButton.setBounds(card.getRight() - 38, card.getY() + 8, 28, 28);
 
-    qualityLabel.setBounds(16, 104, 100, 24);
-    quality.setBounds(116, 104, w - 100, 24);
-    audioLabel.setBounds(16, 134, 100, 24);
-    mp4Audio.setBounds(116, 134, w - 100, 24);
-    recordInBackground.setBounds(16, 168, w, 24);
-    openInEditor.setBounds(16, 194, w, 24);
+    auto area = card.reduced(18, 0).withTrimmedTop(44);
+    const auto next = [&](int inset) { return area.removeFromTop(row).withSizeKeepingCentre(area.getWidth(), row - inset); };
+    takeTitle = area.removeFromTop(title);
+    saveMp4.setBounds(next(4));
+    keepLossless.setBounds(next(4));
+    for (auto [label, box] : { std::pair<juce::Label*, juce::ComboBox*> { &qualityLabel, &quality }, { &audioLabel, &mp4Audio } })
+    {
+        auto r = next(4);
+        label->setBounds(r.removeFromLeft(low ? 80 : 100));
+        box->setBounds(r);
+    }
+    area.removeFromTop(low ? 0 : 10);
+    automaticTitle = area.removeFromTop(title);
+    recordInBackground.setBounds(next(4));
+    openInEditor.setBounds(next(4));
 }
 
 void SettingsPanel::refresh()
@@ -325,9 +345,11 @@ DawCamAudioProcessorEditor::DawCamAudioProcessorEditor(DawCamAudioProcessor& p)
       aboutButton("About", paintHelp),
       settings(p)
 {
-    cameraLabel.setFont(uiFont(11.0f));
-    cameraLabel.setJustificationType(juce::Justification::centredRight);
-    cameraLabel.setColour(juce::Label::textColourId, juce::Colours::white.withAlpha(0.75f));
+    setLookAndFeel(&look);
+
+    cameraLabel.setFont(ui::font(12.5f, ui::Weight::semiBold));
+    cameraLabel.setJustificationType(juce::Justification::centredLeft);
+    cameraLabel.setBorderSize({ 0, 10, 0, 26 });   // the arrow is drawn on the right
     cameraLabel.setMinimumHorizontalScale(1.0f);
     cameraLabel.addMouseListener(this, false);
     addAndMakeVisible(cameraLabel);
@@ -344,18 +366,11 @@ DawCamAudioProcessorEditor::DawCamAudioProcessorEditor(DawCamAudioProcessor& p)
     lastOpenedInEditor = processor.recorder.getLastFinishedMp4();
 
     autoRecToggle.setTooltip("Record while the host records (or plays, see the menu next to it)");
-    autoRecToggle.setColour(juce::ToggleButton::textColourId, juce::Colours::white.withAlpha(0.9f));
-    autoRecToggle.setColour(juce::ToggleButton::tickColourId, juce::Colours::white);
-    autoRecToggle.setColour(juce::ToggleButton::tickDisabledColourId, juce::Colours::white.withAlpha(0.5f));
     addAndMakeVisible(autoRecToggle);
 
     followBox.addItem("Record", 1);
     followBox.addItem("Play", 2);
     followBox.setTooltip("What AutoRec follows: the host's Record state, or Play");
-    followBox.setColour(juce::ComboBox::backgroundColourId, overlayFill);
-    followBox.setColour(juce::ComboBox::outlineColourId, juce::Colours::white.withAlpha(0.2f));
-    followBox.setColour(juce::ComboBox::textColourId, juce::Colours::white);
-    followBox.setColour(juce::ComboBox::arrowColourId, juce::Colours::white.withAlpha(0.7f));
     addAndMakeVisible(followBox);
 
     recButton.setTooltip("Manual record. AutoRec takes follow the transport by themselves.");
@@ -391,7 +406,7 @@ DawCamAudioProcessorEditor::DawCamAudioProcessorEditor(DawCamAudioProcessor& p)
 
     setResizable(true, true);
     setResizeLimits(400, 250, 1280, 800);
-    setSize(480, 300);
+    setSize(600, 468);   // a 16:9 picture fits with no empty sides
 
     timerCallback();
     startTimerHz(timerHz);
@@ -401,6 +416,7 @@ DawCamAudioProcessorEditor::~DawCamAudioProcessorEditor()
 {
     processor.editorClosed();
     processor.videoCapture.setPreviewWanted(false);
+    setLookAndFeel(nullptr);
 }
 
 juce::String DawCamAudioProcessorEditor::statusText(const Recorder::Status& s) const
@@ -488,108 +504,150 @@ void DawCamAudioProcessorEditor::openEditor(const juce::File& take)
         processor.recorder.reportError("Could not start DawCam Editor");
 }
 
+juce::String DawCamAudioProcessorEditor::hintText(const Recorder::Status& s) const
+{
+    if (s.recording)
+        return s.automatic && ! recButton.getToggleState()
+                   ? "Recording. The take ends " + juce::String(juce::roundToInt(Recorder::autoRecStopHoldSeconds)) + " s after the host stops."
+                   : juce::String("Recording. Press Stop to end the take.");
+    const auto t = statusText(s);
+    return t == "Ready" ? juce::String("Ready - press Rec to record") : t;
+}
+
 void DawCamAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds();
-    g.fillAll(juce::Colour(0xff0b0b0d));
+    g.fillAll(ui::background);
+    ui::drawLogo(g, logoArea.toFloat());
 
+    // The picture, whole, in the logo's viewfinder. The marks turn red while a take is recorded.
+    ui::drawCard(g, pictureArea.toFloat());
+    const auto well = pictureArea.toFloat().reduced(1.0f);
+    const auto picture = preview.isValid()
+                             ? juce::RectanglePlacement(juce::RectanglePlacement::centred).appliedTo(preview.getBounds().toFloat(), well)
+                             : well;
     if (preview.isValid())
     {
+        const juce::Graphics::ScopedSaveState save(g);
+        juce::Path clip;
+        clip.addRoundedRectangle(well, ui::corner - 1.0f);
+        g.reduceClipRegion(clip);
         g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
-        g.drawImage(preview, bounds.toFloat(), juce::RectanglePlacement::fillDestination);
+        g.drawImage(preview, picture);
+        if (cameraError.isNotEmpty())
+        {
+            g.setColour(ui::background.withAlpha(0.8f));
+            g.fillRect(well);
+        }
     }
-    else
+    if (! preview.isValid() || cameraError.isNotEmpty())
     {
-        g.setColour(cameraError.isNotEmpty() ? recRed.brighter(0.3f) : juce::Colours::white.withAlpha(0.5f));
-        g.setFont(uiFont(12.0f));
+        g.setColour(cameraError.isNotEmpty() ? ui::amber : ui::dim);
+        g.setFont(ui::font(13.0f));
         const auto text = cameraError.isNotEmpty() ? cameraError
                         : cameraName.isEmpty()     ? juce::String("Opening camera...")
                                                    : juce::String("Waiting for frames...");
-        g.drawFittedText(text, bounds.reduced(24, 40), juce::Justification::centred, 3);
+        g.drawFittedText(text, pictureArea.reduced(40, 36), juce::Justification::centred, 3);
     }
 
-    if (preview.isValid() && cameraError.isNotEmpty())
+    const auto recording = status.recording;
+    const auto frame = picture.reduced(juce::jlimit(6.0f, 14.0f, picture.getHeight() * 0.04f));
+    if (! recording)
     {
-        g.setColour(recRed.brighter(0.3f));
-        g.setFont(uiFont(12.0f));
-        g.drawFittedText(cameraError, bounds.reduced(24, 40), juce::Justification::centred, 3);
+        ui::drawViewfinder(g, frame, cameraError.isNotEmpty() ? ui::amber : preview.isValid() ? ui::cyan : ui::faint);
     }
-
-    // Top and bottom shading so the overlay text reads over any picture.
-    g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(0.6f), 0.0f, 0.0f,
-                                           juce::Colours::transparentBlack, 0.0f, 36.0f, false));
-    g.fillRect(bounds.withHeight(36));
-    const auto bottomTop = (float) bounds.getBottom() - 64.0f;
-    g.setGradientFill(juce::ColourGradient(juce::Colours::transparentBlack, 0.0f, bottomTop,
-                                           juce::Colours::black.withAlpha(0.7f), 0.0f, (float) bounds.getBottom(), false));
-    g.fillRect(bounds.withTop((int) bottomTop));
-
-    g.setColour(juce::Colours::white);
-    g.setFont(uiFont(13.0f, true));
-    g.drawText("DawCam", titleArea, juce::Justification::centredLeft);
-
-    // Status pill: a state dot and a short message.
-    if (! statusArea.isEmpty())
+    else
     {
-        const auto pill = statusArea.toFloat();
-        g.setColour(overlayFill);
-        g.fillRoundedRectangle(pill, pill.getHeight() * 0.5f);
-
-        auto inner = pill.reduced(9.0f, 0.0f);
-        const auto dot = inner.removeFromLeft(8.0f).withSizeKeepingCentre(8.0f, 8.0f);
-        if (status.recording)
-        {
-            const auto phase = (float) (juce::Time::getMillisecondCounter() % 1200) / 1200.0f;
-            const auto alpha = 0.55f + 0.45f * std::cos(phase * juce::MathConstants<float>::twoPi);
-            g.setColour(recRed.withAlpha(alpha));
-        }
-        else
-        {
-            g.setColour(status.isError ? recRed : juce::Colours::white.withAlpha(0.4f));
-        }
-        g.fillEllipse(dot);
-
-        g.setColour(status.isError && ! status.recording ? recRed.brighter(0.4f) : juce::Colours::white.withAlpha(0.9f));
-        g.setFont(uiFont(11.0f));
-        g.drawText(statusText(status), inner.withTrimmedLeft(6.0f), juce::Justification::centredLeft, true);
+        const auto phase = (float) (juce::Time::getMillisecondCounter() % 1200) / 1200.0f;
+        ui::drawViewfinder(g, frame, ui::red, statusText(status), 0.55f + 0.45f * std::cos(phase * juce::MathConstants<float>::twoPi));
+        g.setColour(ui::red);
+        g.drawRoundedRectangle(pictureArea.toFloat().reduced(1.0f), ui::corner, 2.0f);
     }
-}
 
-void DawCamAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
-{
-    if (status.recording && ! about.isVisible() && ! settings.isVisible())
+    // One line that says what happens or what to do now.
+    const auto cameraReady = preview.isValid() && cameraError.isEmpty();
+    const auto colour = recording                    ? ui::red
+                      : status.isError               ? ui::amber
+                      : status.message != "Ready"    ? ui::text
+                      : cameraReady                  ? ui::cyan
+                                                     : ui::dim;
+    const auto hint = hintText(status);
+    const auto f = ui::font(12.5f);
+    auto line = statusArea.toFloat();
+    if (getHeight() < lowHeight)
     {
-        g.setColour(recRed);
-        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.0f), 6.0f, 2.0f);
+        const auto needed = juce::GlyphArrangement::getStringWidth(f, hint) + 38.0f;
+        line = line.withSizeKeepingCentre(juce::jmin(line.getWidth(), needed), line.getHeight());
+        g.setColour(ui::background.withAlpha(0.82f));
+        g.fillRoundedRectangle(line, ui::controlCorner);
+        line = line.reduced(10.0f, 0.0f);
     }
+    g.setColour(colour);
+    g.fillEllipse(line.removeFromLeft(8.0f).withSizeKeepingCentre(7.0f, 7.0f));
+    g.setFont(f);
+    g.drawFittedText(hint, line.withTrimmedLeft(8.0f).toNearestInt(), juce::Justification::centredLeft, 2, 1.0f);
+
+    // The camera name is a Label. This makes it look like the menu it opens.
+    const auto box = cameraLabel.getBounds().toFloat().reduced(0.5f);
+    const auto alpha = cameraLabel.isEnabled() ? 1.0f : 0.45f;
+    g.setColour(ui::raised.withMultipliedAlpha(alpha));
+    g.fillRoundedRectangle(box, ui::controlCorner);
+    g.setColour(ui::lineColour.brighter(0.15f));
+    g.drawRoundedRectangle(box, ui::controlCorner, 1.0f);
+    juce::Path arrow;
+    const auto cx = box.getRight() - 14.0f, cy = box.getCentreY();
+    arrow.startNewSubPath(cx - 4.0f, cy - 2.0f);
+    arrow.lineTo(cx, cy + 2.0f);
+    arrow.lineTo(cx + 4.0f, cy - 2.0f);
+    g.setColour(ui::dim.withMultipliedAlpha(alpha));
+    g.strokePath(arrow, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    ui::drawCard(g, autoRecArea.toFloat());
 }
 
 void DawCamAudioProcessorEditor::resized()
 {
-    auto bounds = getLocalBounds();
+    const bool low = getHeight() < lowHeight, narrow = getWidth() < narrowWidth;
+    const auto margin = low ? 8 : 12;
+    auto bounds = getLocalBounds().reduced(margin, 0);
 
-    auto top = bounds.removeFromTop(30).reduced(10, 0);
-    titleArea = top.removeFromLeft(70);
-    aboutButton.setBounds(top.removeFromRight(22).withSizeKeepingCentre(22, 22));
-    top.removeFromRight(6);
-    settingsButton.setBounds(top.removeFromRight(22).withSizeKeepingCentre(22, 22));
-    top.removeFromRight(6);
-    switchButton.setBounds(top.removeFromRight(22).withSizeKeepingCentre(22, 22));
-    top.removeFromRight(6);
+    auto top = bounds.removeFromTop(low ? 40 : 52);
+    const auto logoHeight = low ? 24 : 28;
+    logoArea = top.removeFromLeft((int) std::ceil(ui::logoWidth((float) logoHeight))).withSizeKeepingCentre((int) std::ceil(ui::logoWidth((float) logoHeight)), logoHeight);
+    top.removeFromLeft(narrow ? 10 : 20);
+    top = top.withSizeKeepingCentre(top.getWidth(), 28);
+    for (auto* b : { &aboutButton, &settingsButton, &switchButton })
+    {
+        b->setBounds(top.removeFromRight(28));
+        top.removeFromRight(6);
+    }
     cameraLabel.setBounds(top.removeFromRight(juce::jmin(260, top.getWidth())));
 
-    auto row = bounds.removeFromBottom(40).reduced(8, 8);
-    folderButton.setBounds(row.removeFromLeft(24));
-    row.removeFromLeft(6);
-    editButton.setBounds(row.removeFromLeft(24));
-    row.removeFromLeft(6);
-    recButton.setBounds(row.removeFromRight(64));
+    bounds.removeFromBottom(margin);
+    auto row = bounds.removeFromBottom(low ? 36 : 44);
+    recButton.setBounds(row.removeFromLeft(narrow ? 88 : 132));
+    row.removeFromLeft(8);
+    autoRecArea = row.removeFromLeft(narrow ? 184 : 204);
+    auto autoRec = autoRecArea.reduced(narrow ? 8 : 12, 0);
+    followBox.setBounds(autoRec.removeFromRight(narrow ? 78 : 84).withSizeKeepingCentre(narrow ? 78 : 84, low ? 26 : 28));
+    autoRecToggle.setBounds(autoRec.withSizeKeepingCentre(autoRec.getWidth(), 28));
+
+    folderButton.setCaption(narrow ? juce::String() : "Folder");
+    editButton.setCaption(narrow ? juce::String() : "Edit take");
+    editButton.setBounds(row.removeFromRight(narrow ? 32 : 104).withSizeKeepingCentre(narrow ? 32 : 104, 32));
     row.removeFromRight(6);
-    followBox.setBounds(row.removeFromRight(72));
-    row.removeFromRight(2);
-    autoRecToggle.setBounds(row.removeFromRight(78));
-    row.removeFromRight(6);
-    statusArea = row;
+    folderButton.setBounds(row.removeFromRight(narrow ? 32 : 86).withSizeKeepingCentre(narrow ? 32 : 86, 32));
+
+    if (low)
+    {
+        bounds.removeFromBottom(8);
+        pictureArea = bounds;
+        statusArea = bounds.reduced(8).removeFromBottom(34);
+    }
+    else
+    {
+        statusArea = bounds.removeFromBottom(36).withTrimmedLeft(4);
+        pictureArea = bounds;
+    }
 
     about.setBounds(getLocalBounds());
     settings.setBounds(getLocalBounds());
@@ -597,7 +655,7 @@ void DawCamAudioProcessorEditor::resized()
 
 void DawCamAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)
 {
-    if (e.eventComponent == this && titleArea.contains(e.getPosition()))
+    if (e.eventComponent == this && logoArea.contains(e.getPosition()))
         about.setVisible(true);
 }
 
@@ -617,6 +675,7 @@ void DawCamAudioProcessorEditor::chooseFolder()
     menu.addSeparator();
     menu.addItem(3, "Show the folder");
 
+    menu.setLookAndFeel(&look);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(folderButton),
                        [this, setFolder](int choice)
                        {
@@ -656,6 +715,7 @@ void DawCamAudioProcessorEditor::showCameraMenu()
     if (names.isEmpty())
         menu.addItem(-1, "No camera found", false, false);
 
+    menu.setLookAndFeel(&look);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&cameraLabel),
                        [safe = juce::Component::SafePointer<DawCamAudioProcessorEditor>(this), names](int result)
                        {

@@ -530,6 +530,132 @@ namespace MediaIO
         placeAudio(out, data, pad);
         return {};
     }
+
+    juce::String extractAudio(const juce::File& in, const juce::File& out,
+                              const std::function<void(double)>& progress, const std::function<bool()>& shouldAbort)
+    {
+        if (! in.existsAsFile())
+            return in.getFullPathName() + " does not exist";
+
+        MediaFoundationScope mfScope;
+        if (FAILED(mfScope.mf))
+            return "Media Foundation did not start (" + hr2s(mfScope.mf) + ")";
+
+        ComPtr<IMFSourceReader> reader;
+        auto hr = MFCreateSourceReaderFromURL(in.getFullPathName().toWideCharPointer(), nullptr, &reader);
+        if (FAILED(hr))
+            return "cannot open " + in.getFileName() + " (" + hr2s(hr) + ")";
+
+        reader->SetStreamSelection((DWORD) MF_SOURCE_READER_ALL_STREAMS, FALSE);
+        if (FAILED(reader->SetStreamSelection((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE)))
+            return in.getFileName() + " has no audio";
+
+        ComPtr<IMFMediaType> floatType;
+        MFCreateMediaType(&floatType);
+        floatType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+        floatType->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
+        hr = reader->SetCurrentMediaType((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, nullptr, floatType.Get());
+        ComPtr<IMFMediaType> type;
+        if (SUCCEEDED(hr))
+            hr = reader->GetCurrentMediaType((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, &type);
+        if (FAILED(hr))
+            return "cannot decode the audio of " + in.getFileName() + " (" + hr2s(hr) + ")";
+
+        const auto channels = (int) MFGetAttributeUINT32(type.Get(), MF_MT_AUDIO_NUM_CHANNELS, 0);
+        const auto rate = (double) MFGetAttributeUINT32(type.Get(), MF_MT_AUDIO_SAMPLES_PER_SECOND, 0);
+        if (channels <= 0 || rate <= 0.0)
+            return "unknown audio format in " + in.getFileName();
+
+        double duration = 0.0;
+        PROPVARIANT value;
+        PropVariantInit(&value);
+        if (SUCCEEDED(reader->GetPresentationAttribute((DWORD) MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &value)))
+            duration = (double) value.uhVal.QuadPart / ticksPerSecond;
+        PropVariantClear(&value);
+
+        // Written next to the target and moved over it at the end.
+        juce::TemporaryFile temp(out);
+        std::unique_ptr<juce::AudioFormatWriter> writer;
+        {
+            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream>(temp.getFile());
+            if (! static_cast<juce::FileOutputStream*>(stream.get())->openedOk())
+                return "cannot write " + temp.getFile().getFullPathName();
+            juce::WavAudioFormat wav;
+            // 32 bits in a WAV writer means IEEE float: the decoder's samples as they are, overs kept.
+            writer.reset(wav.createWriterFor(stream.get(), rate, (unsigned int) channels, 32, {}, 0));
+            if (writer == nullptr)
+                return "the WAV writer refused " + juce::String(rate, 0) + " Hz, " + juce::String(channels) + " ch";
+            stream.release();   // the writer owns it now
+        }
+
+        juce::HeapBlock<const float*> pointers((size_t) channels);
+        juce::AudioBuffer<float> block;
+        juce::int64 written = 0;
+        for (;;)
+        {
+            if (shouldAbort != nullptr && shouldAbort())
+            {
+                writer.reset();
+                temp.deleteTemporaryFile();
+                return "stopped";
+            }
+
+            DWORD actual = 0, flags = 0;
+            LONGLONG time = 0;
+            ComPtr<IMFSample> sample;
+            hr = reader->ReadSample((DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, &actual, &flags, &time, &sample);
+            if (FAILED(hr))
+            {
+                writer.reset();
+                temp.deleteTemporaryFile();
+                return "reading the audio of " + in.getFileName() + " failed (" + hr2s(hr) + ")";
+            }
+            if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+                break;
+            if (sample == nullptr)
+                continue;
+
+            ComPtr<IMFMediaBuffer> buffer;
+            sample->ConvertToContiguousBuffer(&buffer);
+            BYTE* data = nullptr;
+            DWORD length = 0;
+            if (FAILED(buffer->Lock(&data, nullptr, &length)))
+                continue;
+            const auto* floats = reinterpret_cast<const float*>(data);
+            const auto frames = (int) (length / sizeof(float) / (DWORD) channels);
+            block.setSize(channels, frames, false, false, true);
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                auto* dst = block.getWritePointer(ch);
+                for (int i = 0; i < frames; ++i)
+                    dst[i] = floats[(size_t) i * (size_t) channels + (size_t) ch];
+                pointers[ch] = block.getReadPointer(ch);
+            }
+            buffer->Unlock();
+
+            if (! writer->writeFromFloatArrays(pointers.get(), channels, frames))
+            {
+                writer.reset();
+                temp.deleteTemporaryFile();
+                return "writing " + out.getFileName() + " failed (is the disk full?)";
+            }
+            written += frames;
+            if (progress != nullptr && duration > 0.0)
+                progress(juce::jlimit(0.0, 0.99, (double) written / rate / duration));
+        }
+
+        writer.reset();   // writes the WAV header's lengths
+        if (written == 0)
+        {
+            temp.deleteTemporaryFile();
+            return in.getFileName() + " has an empty audio track";
+        }
+        if (! temp.overwriteTargetFileWithTemporary())
+            return "cannot replace " + out.getFullPathName();
+        if (progress != nullptr)
+            progress(1.0);
+        return {};
+    }
 }
 
 #else
@@ -561,6 +687,11 @@ namespace MediaIO
         if (readWithJuce(file, out, sampleRate, startSeconds, maxSeconds))
             return {};
         return "cannot read " + file.getFileName();
+    }
+
+    juce::String extractAudio(const juce::File&, const juce::File&, const std::function<void(double)>&, const std::function<bool()>&)
+    {
+        return "audio extraction is only implemented on Windows";
     }
 }
 

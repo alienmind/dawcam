@@ -2,6 +2,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_graphics/juce_graphics.h>
+#include <functional>
 #include <memory>
 
 /**
@@ -66,4 +67,11 @@ namespace MediaIO
         from `startSeconds`. A negative start pads the front with silence. Empty string on success. */
     juce::String readAudio(const juce::File& file, juce::AudioBuffer<float>& out, double& sampleRate,
                            double startSeconds = 0.0, double maxSeconds = 4.0 * 3600.0);
+
+    /** Decodes the first audio track of `in` (the AAC or ALAC of an MP4) to a 32-bit float WAV,
+        streamed, so a long take never sits in memory. `out` is replaced only when it all worked; on
+        failure or abort nothing is left behind. progress gets 0..1, shouldAbort is polled per
+        packet; both may be null. Empty string on success, else why not. */
+    juce::String extractAudio(const juce::File& in, const juce::File& out,
+                              const std::function<void(double)>& progress, const std::function<bool()>& shouldAbort);
 }

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 608 456">
+  <!-- The icon of doc/logo.jpg redrawn with fewer, thicker lines, so it reads at 30 pixels. -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 134 V66 Q20 20 66 20 H138 M470 20 H542 Q588 20 588 66 V134" stroke="#c3cad3" stroke-width="28"/>
+    <path d="M20 322 V390 Q20 436 66 436 H138 M470 436 H542 Q588 436 588 390 V322" stroke="#7f8a97" stroke-width="28"/>
+    <path d="M82 228 H100 M140 184 V272 M182 138 V318 M224 184 V272" stroke="#81e9f6" stroke-width="24"/>
+    <path d="M526 228 H508 M468 184 V272 M426 138 V318 M384 184 V272" stroke="#fd444c" stroke-width="24"/>
+    <path d="M304 66 V390" stroke="#edeef2" stroke-width="18"/>
+    <path d="M272 176 L364 228 L272 280 Z" fill="#edeef2" stroke="#080b10" stroke-width="22"/>
+    <path d="M276 184 L352 228 L276 272 Z" fill="#edeef2" stroke="#edeef2" stroke-width="12"/>
+  </g>
+  <circle cx="478" cy="88" r="26" fill="#fd444c"/>
+</svg>

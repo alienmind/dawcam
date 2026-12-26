@@ -47,6 +47,7 @@ The WAV and `.log` are kept when the user asks (Keep the lossless audio), when t
 Source/
   PluginProcessor.h/.cpp   pass-through, parameters, state
   PluginEditor.h/.cpp      preview, controls, Settings and About panels
+  Theme.h/.cpp             the look of the plugin and of DawCam Editor (doc/DESIGN.md)
   AudioCapture.h/.cpp      audio thread -> FIFO -> WAV writer thread
   VideoCapture.h/.cpp      Media Foundation camera, preview, H.264 writer
   Recorder.h/.cpp          when takes start and stop, take .log, short clip removal
@@ -59,8 +60,9 @@ Source/
     AudioAlign             where a take sits in another recording (cross-correlation)
     EditRender             one edited MP4: frames drawn and re-encoded, sound cut and faded, mux
 Editor/                    DawCam Editor app: window, preview, frame player thread
-resources/about_logo.jpg   embedded with juce_add_binary_data
-tests/DawCamTests.cpp     runs the capture code without a host
+resources/                 logo, icon and fonts, embedded with juce_add_binary_data
+tests/DawCamTests.cpp      runs the capture code without a host
+tests/DawCamSnapshot.cpp   draws the windows to PNG files, with SnapshotFakes for the camera
 ```
 
 ## Threads
@@ -113,7 +115,7 @@ editor closed, when `Recorder::autoRecWantsTake()` turns true it checks
 read from Live's log; not the built-in default). If there is one it calls
 `VideoCapture::open()` and then `Recorder::setBackgroundActive(true)`, so the take is queued
 on a camera that accepts it; the video starts once the camera delivers, about a second later,
-and the mux aligns it with the measured offset. If not, the status pill says so and nothing
+and the mux aligns it with the measured offset. If not, the status line says so and nothing
 records. 3 s after the take ends with no new one, the timer calls `VideoCapture::close()`.
 Closing the editor during an AutoRec take keeps the camera and the take when the setting allows
 it. Opening the editor during a background take keeps the camera open instead of reopening it.
@@ -238,6 +240,15 @@ hands the file to the open window.
   60 s of the take against up to 30 min of the other file with one FFT, normalised by the
   other's energy under the take at each lag. Good to 0.25 ms. The result is where in the other
   file the first video frame is.
+- **Takes tab** (`TakesComponent`, file work in `TakeLibrary`): lists `*.mp4` of a folder
+  except the camera's `<base>_video.mp4`, newest first; the folder is kept in
+  `%APPDATA%\DawCam\DawCam Editor.settings`, default `Videos\DawCam`, and follows a take
+  opened from the plugin. Lengths come from a `MediaIO::VideoReader` per file on a worker thread.
+  Rename and the Recycle Bin move `<base>.mp4`, `.wav` and `.log` together; a rename that fails
+  half way moves the done ones back. `MediaIO::extractAudio` decodes the first audio track with
+  a source reader and streams it to a 32-bit float WAV through a `juce::TemporaryFile`, so a
+  stopped or failed run leaves nothing. It writes `<base>.wav`, or `<base>_audio.wav` when a
+  kept WAV has that name.
 
 ## Tests
 

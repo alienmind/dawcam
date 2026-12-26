@@ -160,6 +160,7 @@ jobs:
           - **Standalone**: \`DawCam.exe\`. No play head, so AutoRec never fires: use Rec.
           - The plugin records the webcam and the audio through it into one MP4.
           - **DAWCam Editor** (in the Start menu, or the editor button in the plugin): titles at the start and end, a picture, fades, and the sound swapped for a better render of the same music. It comes inside the plugin bundle and next to the Standalone.
+          - Its **Takes** tab lists the takes of a folder: extract the audio as a WAV, rename, show in the folder, or move to the Recycle Bin.
 
           **macOS (audio only for now)**
           - **Installer**: \`DawCam-$GITHUB_REF_NAME-macos.pkg\`. Not signed or notarized: right-click it, Open, then Open again (or allow it in System Settings > Privacy & Security).
