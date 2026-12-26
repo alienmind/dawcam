@@ -37,7 +37,7 @@ if (what === 'voices') {
 }
 
 if (!settings.voiceId) throw new Error('Set elevenlabs.voiceId in video/video.config.json');
-const SCRIPTS = { promo: 'script.json' };
+const SCRIPTS = { promo: 'script.json', promo8: 'script-0.8.0.json' };
 const scriptFile = SCRIPTS[what] ?? 'script.json';
 const assets = join(root, 'tmp', SCRIPTS[what] ? what : 'promo');
 const out = join(assets, 'voice', config.voice);

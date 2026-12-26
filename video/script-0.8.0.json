@@ -1,0 +1,52 @@
+{
+  "title": "DAWCam 0.8.0",
+  "language": "en",
+  "note": "About a minute on 0.8.0: the Takes tab, Extract audio, DAWCam Editor and the new look. The windows are real, drawn by DawCamSnapshot. The performance is \"2026.06 Dark Cyber Jam\".",
+  "scenes": [
+    {
+      "id": "01-hook",
+      "voice": "You played something good. Now, where is that take?",
+      "overlay": "hook"
+    },
+    {
+      "id": "02-record",
+      "voice": "DAWCam films you while you play in your DAW, with the sound already in sync.",
+      "overlay": "record"
+    },
+    {
+      "id": "03-list",
+      "voice": "Now all your takes are in one list.",
+      "overlay": "list"
+    },
+    {
+      "id": "04-rename",
+      "voice": "Rename them, or throw them away.",
+      "overlay": "rename"
+    },
+    {
+      "id": "05-extract",
+      "voice": "Need only the music? Extract the audio.",
+      "overlay": "extract"
+    },
+    {
+      "id": "06-title",
+      "voice": "Add a title, a picture and a fade.",
+      "overlay": "title"
+    },
+    {
+      "id": "07-swap",
+      "voice": "Made a better mix? Swap the sound, and DAWCam finds where it fits.",
+      "overlay": "swap"
+    },
+    {
+      "id": "08-render",
+      "voice": "Render, and it's ready to share.",
+      "overlay": "render"
+    },
+    {
+      "id": "09-end",
+      "voice": "DAWCam. Free and open source, at alienmind dot e u.",
+      "overlay": "end"
+    }
+  ]
+}
