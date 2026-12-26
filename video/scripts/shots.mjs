@@ -41,7 +41,7 @@ const wav = join(material, 'takes', 'Slow blues in A_20261214_190210.wav');
 ffmpeg('-ss', 30, '-i', source, '-t', 74, '-vn', wav);
 // The same music, longer and at another level, as a mix made later would be.
 ffmpeg('-ss', 98, '-i', source, '-t', 70, '-vn', '-af', 'volume=1.4', join(material, 'Dark Cyber Jam (new mix).wav'));
-ffmpeg('-ss', 114, '-i', source, '-t', 5.4, '-r', 15, '-q:v', 2, join(material, 'frames', '%04d.jpg'));
+ffmpeg('-ss', 106, '-i', source, '-t', 20, '-r', 15, '-q:v', 2, join(material, 'frames', '%04d.jpg'));
 ffmpeg('-i', join(root, 'tmp/promo/logo.jpg'), '-vf', 'crop=iw*0.26:ih*0.34:iw*0.37:ih*0.195,scale=700:-1', '-frames:v', 1, join(material, 'picture.png'));
 
 const draw = (part) => new Promise((done, fail) => spawn(join(root, 'build/DawCamSnapshot_artefacts/Release/DawCamSnapshot.exe'), [shots, '--video', part, material], { stdio: 'inherit' })

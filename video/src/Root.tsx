@@ -64,7 +64,8 @@ const metadata8 = async () => {
   let from = 0;
   const scenes = script8.scenes.map((s): Scene8 => {
     const air = s.overlay === 'end' ? CLOSE_AIR : s.overlay === 'render' ? 0.55 + RESULT_SECONDS : 0.5;
-    const frames = Math.round((DELAY8 + voice[s.id] + air) * config.fps);
+    const least = 'seconds' in s ? (s.seconds as number) : s.overlay === 'insert' ? 6.6 : 0;
+    const frames = Math.round(Math.max(least, DELAY8 + voice[s.id] + air) * config.fps);
     from += frames;
     return { id: s.id, cues: captions[s.id] ?? [], from: from - frames, frames, voiceSeconds: voice[s.id], overlay: s.overlay as Scene8['overlay'] };
   });

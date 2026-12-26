@@ -306,24 +306,30 @@ namespace
         ++failures;
     }
 
-    /** The plugin while it records what is in frames/. */
+    /** The plugin on what is in frames/: ready for the first 4 s, then the host plays and it records. */
     void videoOfPlugin(const juce::File& material)
     {
+        constexpr int readyFrames = 60;   // PLAY_FRAME in video/src/Promo8.tsx
         auto frames = material.getChildFile("frames").findChildFiles(juce::File::findFiles, false, "*.jpg");
         frames.sort();
         SnapshotFakes::camera.name = "Webcam";
         plugin("record-last", 0, 0, [&](DawCamAudioProcessor& p, juce::Component& e)
         {
-            p.recorder.setTransport(true, true, false);
             for (int i = 0; i < frames.size(); ++i)
             {
+                p.recorder.setTransport(true, i >= readyFrames, false);
                 SnapshotFakes::camera.picture = juce::ImageFileFormat::loadFrom(frames[i]);
                 ++SnapshotFakes::camera.serial;
-                pump(60);
+                pump(40);
                 save(e, "record-" + juce::String(i).paddedLeft('0', 4));
             }
         });
-
+        SnapshotFakes::camera.name = "Webcam";
+        plugin("settings", 0, 0, [](DawCamAudioProcessor&, juce::Component& e)
+        {
+            panel<SettingsPanel>(e).refresh();
+            panel<SettingsPanel>(e).setVisible(true);
+        });
     }
 
     /** What the promo shows, done by the program itself on real files: takes/, a mix and a picture. */
@@ -349,17 +355,10 @@ namespace
             untitled.moveFileTo(good);
             main.takes.showTake(good);
             shoot("takes-1");
-            const auto bad = take("Untitled_20261215_203847.mp4");
-            main.takes.showTake(bad);
-            shoot("takes-2");
-            bad.deleteFile();
-            main.takes.showTake(good);
-            press(main, "Refresh");
-            shoot("takes-3");
             press(main, "Extract audio");
             for (int i = 0; i < 600 && button(main, "Extract audio") == nullptr; ++i)
                 pump(50);
-            shoot("takes-4");
+            shoot("takes-2");
         }
         {
             MainComponent main(workFolder.getChildFile("snapshot.settings"));
@@ -405,10 +404,6 @@ namespace
         box.addButton("Rename", 1);
         box.addButton("Cancel", 0);
         save(box, "dialog-rename");
-        juce::AlertWindow trash("Move to the Recycle Bin?", "Untitled_20261215_203847.mp4", juce::MessageBoxIconType::QuestionIcon);
-        trash.addButton("Move to Recycle Bin", 1);
-        trash.addButton("Cancel", 0);
-        save(trash, "dialog-trash");
         juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
     }
 }

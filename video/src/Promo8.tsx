@@ -1,11 +1,11 @@
-// The promo of 0.8.0 (video/script-0.8.0.json), with tmp/promo8 as the public folder. The windows are the real
-// ones, drawn by DawCamSnapshot while it renames, extracts, lines up and renders real takes (scripts/shots.mjs).
-// The clip after "Render" is the file that the render made.
-import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, continueRender, delayRender, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
+// The promo of 0.8.0 (video/script-0.8.0.json), with tmp/promo8 as the public folder: the published ad with the
+// windows of 0.8.0, then the Takes tab and DAWCam Editor. The windows are the real ones, drawn by DawCamSnapshot
+// (scripts/shots.mjs). The host is the published ad's screen capture. The clip after "Render" is the file that the render made.
+import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, continueRender, delayRender, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 import config from '../video.config.json';
 import type { Cue } from './Promo';
 
-type Overlay = 'hook' | 'record' | 'list' | 'rename' | 'extract' | 'title' | 'swap' | 'render' | 'end';
+type Overlay = 'title' | 'insert' | 'rec' | 'perform' | 'quality' | 'saved' | 'takes' | 'edit' | 'swap' | 'render' | 'end';
 export interface Scene8 {
   id: string;
   cues: Cue[];
@@ -23,8 +23,15 @@ export const VOICE_DELAY = 0.25; // seconds of picture before a line
 export const RESULT_SECONDS = 4.6;
 const RESULT_AFTER = 0.55; // seconds from the end of the line to the result
 
-/** The performance, from the same place as the take in the pictures. A dense master: see MUSIC in Promo.tsx. */
-const MUSIC = { src: 'source/performance.mp4', start: 112, alone: 0.17, underVoice: 0.045, result: 0.34 };
+/** The performance: `start` is where Play is pressed. A dense master: see MUSIC in Promo.tsx. */
+const MUSIC = { src: 'source/performance.mp4', start: 110, alone: 0.17, hit: 0.24, underVoice: 0.045, result: 0.34 };
+/** The bed of the published ad, before Play and after Stop. */
+const BED = { src: 'source/background.wav', alone: 1, underVoice: 0.45, afterStop: 3.7 };
+/** Pictures of the plugin window: 15 a second, and the host plays from this one on (readyFrames in DawCamSnapshot.cpp). */
+const PLAY_FRAME = 60;
+const LAST_FRAME = 299;
+/** The host's screen capture: seconds shown, and the part of it on screen. */
+const HOST = { src: 'source/daw.mp4', from: 0.2, to: 5.4, crop: [0, 30, 928, 640] as const };
 const DUCK_ATTACK = 0.15;
 const DUCK_RELEASE = 0.45;
 
@@ -41,38 +48,55 @@ Promise.all(
   }),
 ).then(() => continueRender(waiting));
 
+/** Play and Stop, in frames of their scenes. */
+const playAt = (s: Scene8, fps: number) => Math.round((VOICE_DELAY + 0.75) * fps);
+const stopAt = (s: Scene8, fps: number) => Math.round((VOICE_DELAY + 0.35) * fps);
+
 export const Promo8 = ({ scenes }: Promo8Props) => {
   const { fps, durationInFrames } = useVideoConfig();
-  const windows = scenes.map((s) => [s.from / fps + VOICE_DELAY, s.from / fps + VOICE_DELAY + s.voiceSeconds] as const);
-  const speaking = (t: number) =>
-    Math.max(0, ...windows.map(([a, b]) => Math.min(1, Math.max(0, Math.min((t - (a - DUCK_ATTACK)) / DUCK_ATTACK, (b + DUCK_RELEASE - t) / DUCK_RELEASE)))));
-  const render = scenes.find((s) => s.overlay === 'render');
-  const resultFrom = render ? render.from + resultAt(render, fps) : durationInFrames;
+  const windows = scenes.filter((s) => s.voiceSeconds > 0).map((s) => [s.from / fps + VOICE_DELAY, s.from / fps + VOICE_DELAY + s.voiceSeconds] as const);
+  const speaking = (f: number) => {
+    const t = f / fps;
+    return Math.max(0, ...windows.map(([a, b]) => Math.min(1, Math.max(0, Math.min((t - (a - DUCK_ATTACK)) / DUCK_ATTACK, (b + DUCK_RELEASE - t) / DUCK_RELEASE)))));
+  };
+  const level = (alone: number, under: number, f: number) => alone + (under - alone) * speaking(f);
+  const of = (o: Overlay) => scenes.find((s) => s.overlay === o);
+  const [rec, saved, render] = [of('rec'), of('saved'), of('render')];
+  if (!rec || !saved || !render) return null;
+  const play = rec.from + playAt(rec, fps);
+  const stop = saved.from + stopAt(saved, fps);
+  const result = render.from + resultAt(render, fps);
   return (
     <AbsoluteFill style={{ background: '#000' }}>
       {scenes.map((s) => (
         <Sequence key={s.id} from={s.from} durationInFrames={s.frames}>
           <AbsoluteFill style={{ background: `radial-gradient(circle at 50% 35%, #151b27 0%, ${C.night} 75%)` }} />
-          <Picture scene={s} />
-          {s.overlay !== 'end' ? <Caption cues={s.cues} /> : null}
-          <Sequence from={Math.round(VOICE_DELAY * fps)}>
-            <Audio src={staticFile(`voice/${config.voice}/${s.id}.wav`)} />
-          </Sequence>
+          <Picture scene={s} play={play - s.from} />
+          {s.overlay !== 'end' && s.overlay !== 'title' ? <Caption cues={s.cues} /> : null}
+          {s.voiceSeconds > 0 ? (
+            <Sequence from={Math.round(VOICE_DELAY * fps)}>
+              <Audio src={staticFile(`voice/${config.voice}/${s.id}.wav`)} />
+            </Sequence>
+          ) : null}
         </Sequence>
       ))}
-      <Sequence durationInFrames={Math.max(1, resultFrom)}>
+      <Sequence durationInFrames={play}>
+        <Audio src={staticFile(BED.src)} volume={(f) => level(BED.alone, BED.underVoice, f) * interpolate(f, [play - 9, play], [1, 0], clamp)} />
+      </Sequence>
+      {/* From Play to Stop, the sound of what the window shows. */}
+      <Sequence from={play} durationInFrames={stop - play + 8}>
         <Audio
           src={staticFile(MUSIC.src)}
           startFrom={MUSIC.start * fps}
-          volume={(f) => (MUSIC.alone + (MUSIC.underVoice - MUSIC.alone) * speaking(f / fps)) * interpolate(f, [resultFrom - 12, resultFrom], [1, 0], clamp)}
+          volume={(f) => level(interpolate(f, [0.8 * fps, 2.5 * fps], [MUSIC.hit, MUSIC.alone], clamp), MUSIC.underVoice, play + f) * interpolate(f, [stop - play, stop - play + 8], [1, 0], clamp)}
         />
       </Sequence>
+      <Sequence from={stop} durationInFrames={result - stop}>
+        <Audio src={staticFile(BED.src)} startFrom={Math.round(BED.afterStop * fps)} volume={(f) => level(BED.alone, BED.underVoice, stop + f) * interpolate(f, [0, 9, result - stop - 9, result - stop], [0, 1, 1, 0], clamp)} />
+      </Sequence>
       {/* From here on, the sound of the rendered file itself, also behind the end card. */}
-      <Sequence from={resultFrom}>
-        <Audio
-          src={staticFile('shots/rendered.mp4')}
-          volume={(f) => (MUSIC.result + (MUSIC.underVoice - MUSIC.result) * speaking((resultFrom + f) / fps)) * interpolate(resultFrom + f, [durationInFrames - 1.5 * fps, durationInFrames - 2], [1, 0], clamp)}
-        />
+      <Sequence from={result}>
+        <Audio src={staticFile('shots/rendered.mp4')} volume={(f) => level(MUSIC.result, MUSIC.underVoice, result + f) * interpolate(result + f, [durationInFrames - 1.5 * fps, durationInFrames - 2], [1, 0], clamp)} />
       </Sequence>
     </AbsoluteFill>
   );
@@ -86,40 +110,71 @@ const FULL: Box = [0, 0, 1];
 /** Places in the editor window, from 0 to 1: x, y, width, height. */
 const CARD = { title: [0.718, 0.071, 0.273, 0.152], picture: [0.718, 0.233, 0.273, 0.152], fade: [0.718, 0.511, 0.273, 0.105], sound: [0.718, 0.624, 0.273, 0.18] } as const;
 
-const Picture = ({ scene }: { scene: Scene8 }) => {
+/** `play` is the frame of Play, counted from the start of this scene. */
+const Picture = ({ scene, play }: { scene: Scene8; play: number }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   /** The frame at a second of the voice. */
   const at = (seconds: number) => Math.round((VOICE_DELAY + seconds) * fps);
+  const plugin = shot(`record-${String(Math.max(0, Math.min(LAST_FRAME, PLAY_FRAME + Math.floor((frame - play) / 2)))).padStart(4, '0')}`);
+  const pluginRatio = 1200 / 936;
   switch (scene.overlay) {
-    case 'hook':
-      return <Hook second={at(scene.cues[1]?.start ?? 1.6) - 4} />;
-    case 'record':
-      return <Window src={shot(`record-${String(Math.min(80, Math.floor(frame / 2))).padStart(4, '0')}`)} ratio={1200 / 936} from={FULL} to={FULL} frames={1} enter />;
-    case 'list':
-      return <Window src={shot('takes-0')} from={FULL} to={[0, 0, 0.89]} frames={scene.frames} enter />;
-    case 'rename': {
-      const [a, b, c, d] = [at(0.1), at(1.05), at(1.3), at(2.45)];
-      const src = frame < b ? 'takes-0' : frame < c ? 'takes-1' : frame < d ? 'takes-2' : 'takes-3';
+    case 'title':
+      return <Title frames={scene.frames} />;
+    case 'insert': {
+      const opens = Math.round((HOST.to - HOST.from) * fps);
       return (
         <>
-          <Window src={shot(src)} from={[0, 0, 0.89]} to={[0, 0, 0.89]} frames={1} dim={(frame >= a && frame < b) || (frame >= c && frame < d)} />
-          <Dialog src="dialog-rename" from={a} to={b} />
-          <Dialog src="dialog-trash" from={c} to={d} />
+          <Host opens={opens} />
+          {frame >= opens ? (
+            <Sequence from={opens} layout="none">
+              <Window src={plugin} ratio={pluginRatio} from={FULL} to={FULL} frames={1} enter />
+            </Sequence>
+          ) : null}
         </>
       );
     }
-    case 'extract': {
-      const click = at(scene.cues[1]?.start ?? 1.7) + 6;
+    case 'rec':
       return (
-        <Window src={shot(frame < click + 5 ? 'takes-3' : 'takes-4')} from={FULL} to={[0.42, 0, 0.58]} start={click + 8} frames={20}>
-          <Pointer x={0.19} y={0.915} from={click - 24} click={click} until={click + 14} />
-          <Ring box={[0.905, 0.203, 0.05, 0.05]} from={click + 24} />
-        </Window>
+        <>
+          <Window src={plugin} ratio={pluginRatio} from={FULL} to={FULL} frames={1} />
+          <Transport click={play} playing={frame >= play} button="play" />
+        </>
+      );
+    case 'perform':
+      return <Window src={plugin} ratio={pluginRatio} from={FULL} to={[0.08, 0.1, 0.8]} frames={scene.frames} />;
+    case 'quality':
+      return (
+        <>
+          <Window src={shot('settings')} ratio={pluginRatio} from={FULL} to={[0.08, 0.1, 0.82]} frames={scene.frames} enter />
+          <Chip text="Up to 3840 x 2160" from={at(0.2)} top={330} />
+          <Chip text="Lossless ALAC" from={at(1.7)} top={440} />
+        </>
+      );
+    case 'saved': {
+      const stop = stopAt(scene, fps);
+      return (
+        <>
+          <Window src={frame < stop + 14 ? plugin : shot(`record-${String(PLAY_FRAME - 1).padStart(4, '0')}`)} ratio={pluginRatio} from={FULL} to={FULL} frames={1} />
+          <Transport click={stop} playing={frame < stop} button="stop" />
+          <FileCard from={stop + 20} />
+        </>
       );
     }
-    case 'title': {
-      const [title, picture, fade] = [at(0.25), at(1.05), at(1.75)];
+    case 'takes': {
+      const second = scene.cues[1]?.start ?? 2.2;
+      const [open, renamed, click] = [at(second - 0.05), at(second + 0.95), at(second + 1.75)];
+      return (
+        <>
+          <Window src={shot(frame < renamed ? 'takes-0' : frame < click + 5 ? 'takes-1' : 'takes-2')} from={FULL} to={FULL} frames={1} enter dim={frame >= open && frame < renamed}>
+            <Pointer x={0.19} y={0.915} from={click - 18} click={click} until={click + 14} />
+          </Window>
+          <Dialog src="dialog-rename" from={open} to={renamed} />
+        </>
+      );
+    }
+    case 'edit': {
+      const [title, picture, fade] = [at(0.25), at(0.85), at(1.55)];
       return (
         <Window src={shot(frame < title ? 'edit-0' : frame < picture ? 'edit-1' : 'edit-2')} from={FULL} to={FULL} frames={1}>
           <Ring box={CARD.title} from={title} to={picture} />
@@ -129,10 +184,10 @@ const Picture = ({ scene }: { scene: Scene8 }) => {
       );
     }
     case 'swap': {
-      const [drop, found] = [at(scene.cues[1]?.start ?? 1.4) + 4, at(3.2)];
+      const [drop, found] = [at(0.5), at(2.1)];
       return (
         <Window src={shot(frame < drop ? 'edit-2' : frame < found ? 'swap-0' : 'swap-1')} from={FULL} to={[0, 0.28, 0.72]} start={found - 12} frames={22}>
-          <Ring box={CARD.sound} from={at(0.2)} to={found - 10} />
+          <Ring box={CARD.sound} from={at(0.1)} to={found - 10} />
         </Window>
       );
     }
@@ -226,27 +281,74 @@ const Pointer = ({ x, y, from, click, until }: { x: number; y: number; from: num
   );
 };
 
-/** The performance, then what the folder of someone who records a lot looks like. */
-const Hook = ({ second }: { second: number }) => {
+/** DAWCam dropped on the master, in the host. The capture's own title bar is outside the crop. It stops where the window opens. */
+const Host = ({ opens }: { opens: number }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const b = ease(interpolate(frame, [second, second + 10], [0, 1], clamp));
-  const names = ['VID_0412.mp4', 'jam final.mp4', 'recording (7).mp4', 'jam final 2.mp4', 'untitled.mp4', 'VID_0413.mp4', 'new take.mp4', 'jam final REAL.mp4', 'untitled 2.mp4', 'recording (8).mp4', 'VID_0398.mp4', 'test test.mp4'];
+  const [x, y, w, h] = HOST.crop;
+  const z = 880 / h;
+  const back = ease(interpolate(frame, [opens, opens + 12], [0, 1], clamp));
   return (
-    <AbsoluteFill>
-      <OffthreadVideo src={staticFile(MUSIC.src)} startFrom={MUSIC.start * fps} muted style={{ width: '100%', height: '100%', filter: `blur(${b * 14}px) brightness(${1 - b * 0.65})` }} />
-      <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', paddingBottom: 130 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 480px)', gap: 26, fontFamily: FONT }}>
-          {names.map((name, i) => {
-            const a = ease(interpolate(frame, [second + i * 1.6, second + i * 1.6 + 7], [0, 1], clamp));
-            return (
-              <div key={name} style={{ padding: '30px 32px', borderRadius: 14, background: 'rgba(16,21,30,.92)', border: '1px solid rgba(230,234,242,.18)', color: C.silver, fontSize: 32, fontWeight: 600, opacity: a, transform: `translateY(${(1 - a) * 26}px)` }}>
-                {name}
-              </div>
-            );
-          })}
+    <AbsoluteFill style={{ alignItems: 'center', paddingTop: 36, filter: `brightness(${1 - back * 0.65}) blur(${back * 8}px)` }}>
+      <div style={{ width: w * z, height: 880, position: 'relative', overflow: 'hidden', borderRadius: 12 }}>
+        <Freeze frame={opens - 1} active={frame >= opens}>
+          <OffthreadVideo src={staticFile(HOST.src)} startFrom={Math.round(HOST.from * fps)} muted style={{ position: 'absolute', left: -x * z, top: -y * z, width: 1920 * z, height: 1080 * z, maxWidth: 'none' }} />
+        </Freeze>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+/** The host's Play and Stop, drawn for the video: no host in particular. */
+const Transport = ({ click, playing, button }: { click: number; playing: boolean; button: 'play' | 'stop' }) => {
+  const frame = useCurrentFrame();
+  const ring = interpolate(frame, [click, click + 9], [0, 1], clamp);
+  const press = frame >= click && frame < click + 5 ? 0.92 : 1;
+  const key = (name: 'play' | 'stop', lit: boolean) => (
+    <div style={{ width: 116, height: 116, borderRadius: 18, background: C.panel, border: `2px solid ${lit ? C.cyan : 'rgba(230,234,242,.2)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', transform: `scale(${name === button ? press : 1})` }}>
+      <svg width="54" height="54" viewBox="0 0 24 24" fill={lit ? C.cyan : C.dim}>{name === 'play' ? <path d="M5 2l16 10L5 22z" /> : <rect x="4" y="4" width="16" height="16" rx="2" />}</svg>
+      {name === button && frame >= click && ring < 1 ? <div style={{ position: 'absolute', inset: -40 * ring, borderRadius: 40, border: `4px solid ${C.cyan}`, opacity: 1 - ring }} /> : null}
+    </div>
+  );
+  return (
+    <div style={{ position: 'absolute', left: 60, top: 400, fontFamily: FONT }}>
+      <div style={{ display: 'flex', gap: 20 }}>
+        {key('play', playing)}
+        {key('stop', !playing)}
+      </div>
+      <div style={{ color: C.dim, fontSize: 28, fontWeight: 600, marginTop: 18, textAlign: 'center' }}>Your DAW</div>
+    </div>
+  );
+};
+
+const Chip = ({ text, from, top }: { text: string; from: number; top: number }) => {
+  const a = ease(interpolate(useCurrentFrame(), [from, from + 10], [0, 1], clamp));
+  return <div style={{ position: 'absolute', left: 40, top, padding: '16px 26px', borderRadius: 14, background: C.panel, border: '1px solid rgba(230,234,242,.25)', color: '#fff', fontFamily: FONT, fontSize: 34, fontWeight: 700, opacity: a, transform: `translateX(${(a - 1) * 24}px)` }}>{text}</div>;
+};
+
+/** The one file that a take is. */
+const FileCard = ({ from }: { from: number }) => {
+  const a = ease(interpolate(useCurrentFrame(), [from, from + 12], [0, 1], clamp));
+  return (
+    <AbsoluteFill style={{ alignItems: 'center', paddingTop: 330 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 28, padding: '30px 44px', borderRadius: 20, background: 'rgba(16,21,30,.96)', border: '1px solid rgba(230,234,242,.25)', color: '#fff', fontFamily: FONT, opacity: a, transform: `scale(${0.92 + 0.08 * a})`, boxShadow: '0 24px 80px rgba(0,0,0,.8)' }}>
+        <div style={{ width: 96, height: 114, borderRadius: 12, background: C.red, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: 14, fontSize: 28, fontWeight: 800, boxSizing: 'border-box' }}>MP4</div>
+        <div>
+          <div style={{ fontSize: 36, fontWeight: 700 }}>Dark Cyber Jam_20261212_214500.mp4</div>
+          <div style={{ fontSize: 28, opacity: 0.8, marginTop: 8 }}>Video and audio, in sync</div>
         </div>
-      </AbsoluteFill>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const Title = ({ frames }: { frames: number }) => {
+  const frame = useCurrentFrame();
+  const a = ease(interpolate(frame, [3, 18], [0, 1], clamp)) * interpolate(frame, [frames - 10, frames], [1, 0], clamp);
+  return (
+    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', textAlign: 'center', fontFamily: FONT, color: '#fff', opacity: a }}>
+      <Img src={staticFile('logo.jpg')} style={{ height: 480, borderRadius: 18 }} />
+      <div style={{ fontSize: 50, fontWeight: 600, marginTop: 44 }}>A DAW plugin that records your jams, video in sync</div>
     </AbsoluteFill>
   );
 };
@@ -276,7 +378,7 @@ const EndCard = ({ frames }: { frames: number }) => {
   return (
     <AbsoluteFill style={{ background: 'radial-gradient(circle at 50% 40%, #2a1418 0%, #0a0a0a 72%)', alignItems: 'center', justifyContent: 'center', textAlign: 'center', fontFamily: FONT, color: '#fff', opacity: fadeOut * rise }}>
       <Img src={staticFile('logo.jpg')} style={{ height: 440, borderRadius: 18, transform: `scale(${0.94 + 0.06 * rise})` }} />
-      <div style={{ fontSize: 44, fontWeight: 600, marginTop: 30 }}>Record it, find it, share it</div>
+      <div style={{ fontSize: 44, fontWeight: 600, marginTop: 30 }}>Your webcam and your mix, recorded together</div>
       <div style={{ marginTop: 26, opacity: url, transform: `translateY(${(1 - url) * 12}px)` }}>
         <div style={{ fontSize: 60, fontWeight: 800, color: C.red }}>{config.url}</div>
         <div style={{ fontSize: 30, marginTop: 12, opacity: 0.8 }}>Version 0.8.0. Free and open source. Records video on Windows only.</div>

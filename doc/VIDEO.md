@@ -31,21 +31,22 @@ to pick `performanceStart` in `script.json`.
 
 ## The video of 0.8.0
 
-About 45 s on the Takes tab, Extract audio, DAWCam Editor and the new look. The lines are in
-`video/script-0.8.0.json`, the composition is `Promo8` (`src/Promo8.tsx`), and its files go to
-`tmp/promo8/`.
+The published ad, made again with the windows of 0.8.0, then the Takes tab and DAWCam Editor. It says
+what DAWCam is and what it does, names no DAW, and starts from no problem (the maintainer, 2026-12-26).
+The lines are in `video/script-0.8.0.json`, the composition is `Promo8` (`src/Promo8.tsx`), and its
+files go to `tmp/promo8/`.
 
 The windows are the real ones. `DawCamSnapshot --video` draws them, with no camera and no window
-on the screen, while they rename, extract, line up and render takes cut from the performance. The
-clip after "Render" is the file that this render made. Only the folder's name is replaced, so no
-private path shows.
+on the screen, while they record, rename, extract, line up and render takes cut from the performance.
+The clip after "Render" is the file that this render made. The host is the screen capture of the
+published ad. Play and Stop are drawn. Only the folder's name is replaced, so no private path shows.
 
 ```
 cmake --build build --config Release --target DawCamSnapshot
 cd video
-# also: tmp/promo8/source/performance.mp4, tmp/promo8/logo.jpg, and Inter in tmp/promo8/fonts/
+# also: performance.mp4, daw.mp4 and background.wav in tmp/promo8/source/, tmp/promo8/logo.jpg, and Inter in tmp/promo8/fonts/
 node --env-file=../../strdltn/.env scripts/make_voice_elevenlabs.mjs promo8
-pnpm shots8            # the pictures, about 2 minutes
+pnpm shots8            # the pictures, some minutes
 pnpm render8           # tmp/promo8/out/dawcam-0.8.0.mp4
 ```
 

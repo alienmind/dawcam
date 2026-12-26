@@ -1,50 +1,61 @@
 {
   "title": "DAWCam 0.8.0",
   "language": "en",
-  "note": "About a minute on 0.8.0: the Takes tab, Extract audio, DAWCam Editor and the new look. The windows are real, drawn by DawCamSnapshot. The performance is \"2026.06 Dark Cyber Jam\".",
+  "note": "The published ad (script.json) with the windows of 0.8.0, then the Takes tab and DAWCam Editor. It says what DAWCam is and what it does, and names no DAW. The windows are real, drawn by DawCamSnapshot. The performance is \"2026.06 Dark Cyber Jam\".",
   "scenes": [
     {
       "id": "01-hook",
-      "voice": "You played something good. Now, where is that take?",
-      "overlay": "hook"
-    },
-    {
-      "id": "02-record",
-      "voice": "DAWCam films you while you play in your DAW, with the sound already in sync.",
-      "overlay": "record"
-    },
-    {
-      "id": "03-list",
-      "voice": "Now all your takes are in one list.",
-      "overlay": "list"
-    },
-    {
-      "id": "04-rename",
-      "voice": "Rename them, or throw them away.",
-      "overlay": "rename"
-    },
-    {
-      "id": "05-extract",
-      "voice": "Need only the music? Extract the audio.",
-      "overlay": "extract"
-    },
-    {
-      "id": "06-title",
-      "voice": "Add a title, a picture and a fade.",
+      "voice": "DAWCam is a DAW plugin that lets you record your jams, and keeps the video in sync.",
       "overlay": "title"
     },
     {
-      "id": "07-swap",
-      "voice": "Made a better mix? Swap the sound, and DAWCam finds where it fits.",
+      "id": "02-insert",
+      "voice": "Drop DAWCam at the end of your master bus.",
+      "overlay": "insert"
+    },
+    {
+      "id": "03-autorec",
+      "voice": "Hit play, and it records with you. Camera and sound, together.",
+      "overlay": "rec"
+    },
+    {
+      "id": "04-perform",
+      "voice": "",
+      "overlay": "perform",
+      "seconds": 5
+    },
+    {
+      "id": "05-quality",
+      "voice": "Up to 4K video, and lossless audio if you want it.",
+      "overlay": "quality"
+    },
+    {
+      "id": "06-saved",
+      "voice": "Stop, and it's already one MP4, in sync.",
+      "overlay": "saved"
+    },
+    {
+      "id": "07-takes",
+      "voice": "All your takes are in one list. Rename them, or extract the audio.",
+      "overlay": "takes"
+    },
+    {
+      "id": "08-edit",
+      "voice": "Add a title, your logo and a fade. No video editor needed.",
+      "overlay": "edit"
+    },
+    {
+      "id": "09-swap",
+      "voice": "Swap in a better mix, and DAWCam lines it up.",
       "overlay": "swap"
     },
     {
-      "id": "08-render",
+      "id": "10-render",
       "voice": "Render, and it's ready to share.",
       "overlay": "render"
     },
     {
-      "id": "09-end",
+      "id": "11-end",
       "voice": "DAWCam. Free and open source, at alienmind dot e u.",
       "overlay": "end"
     }
