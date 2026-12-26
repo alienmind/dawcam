@@ -60,8 +60,9 @@ Pro Tools Developer can load it.
 Camera, folder and settings are saved with the project. Rec, AutoRec and the follow mode can
 be automated.
 
-A red ring shows while recording. The status pill says Ready, REC, Saved, or the error. Takes
-shorter than 1 second are deleted.
+While a take is recorded the frame around the picture turns red and says REC. The line under the
+picture says what happens now: Ready, Recording, Saved, or the error. Takes shorter than 1 second
+are deleted.
 
 ## DAWCam Editor
 
@@ -78,6 +79,13 @@ it, and never changes the take: it writes `<take>_edit.mp4` next to it.
   the set rendered again from the DAW. `Find it` lines it up with the take by matching the
   sound; the start can also be set by hand.
 - **Render** re-encodes the picture (H.264) and writes the sound as AAC or lossless ALAC.
+
+The **Takes** tab lists the MP4s of a folder (length, size, date, whether the WAV was kept) and
+does the small jobs: `Edit` opens one in the Edit tab, `Extract audio` saves its sound as a WAV
+next to it, `Rename...` renames the MP4 with its WAV and .log, `Show in folder`, and
+`Move to Recycle Bin` (with its WAV and .log). `Extract audio` is for a take saved without
+`Keep the lossless audio`: the WAV is the MP4's AAC decoded, close to the original but not the
+same file.
 
 The preview has no sound yet.
 
@@ -122,4 +130,4 @@ How it works: [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md). Measurements:
 ## License
 
 [MIT](LICENSE). JUCE is used under its AGPLv3 option. Distributing binaries brings in AGPLv3
-obligations.
+obligations. The Inter font in `resources/fonts` is under the SIL Open Font License.

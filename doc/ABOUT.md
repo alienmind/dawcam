@@ -27,6 +27,15 @@ Testing is limited to Windows for now.
 - By default nothing records in the background: the camera is only on while the plugin window
   is open. An opt-in setting lets AutoRec record with the window closed.
 
+## DAWCam Editor
+
+A small app that comes with the plugin on Windows, to finish a take without an editing program.
+
+- **Takes** (new in 0.8.0): all the takes of a folder in one list. Extract the audio as a WAV, rename a take, or move it to
+  the Recycle Bin.
+- **Edit**: a title, a picture and fades. Swap the sound for a better mix, and `Find it` lines it up with the take.
+- The take itself is never changed by an edit: the result is a new MP4.
+
 ## Settings
 
 - **Save the MP4** (on by default), or record audio only.

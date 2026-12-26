@@ -3,12 +3,11 @@
 #include "Edit/AudioAlign.h"
 #include "Edit/EditRender.h"
 #include "Edit/MediaIO.h"
+#include "Theme.h"
 
 namespace
 {
-    const juce::Colour accent { 0xffe5484d };   // the plugin's record red
-    constexpr int panelWidth = 360;
-    constexpr int rowHeight = 28;
+    constexpr int panelWidth = 348;
 
     juce::String clock(double seconds)
     {
@@ -44,19 +43,22 @@ juce::Rectangle<float> Preview::pictureArea() const
 
 void Preview::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colours::black);
     const auto info = player.getInfo();
     const auto frame = player.getFrame();
     const auto area = pictureArea();
 
     if (! info.open)
     {
-        g.setColour(juce::Colours::white.withAlpha(0.6f));
-        g.setFont(18.0f);
+        ui::drawCard(g, getLocalBounds().toFloat());
+        ui::drawViewfinder(g, getLocalBounds().toFloat().reduced(18.0f), info.error.isNotEmpty() ? ui::amber : ui::cyan);
+        g.setColour(info.error.isNotEmpty() ? ui::amber : ui::text);
+        g.setFont(ui::font(16.0f, ui::Weight::semiBold));
         g.drawFittedText(info.error.isNotEmpty() ? info.error : "Open a take, or drop an MP4 here",
-                         getLocalBounds().reduced(20), juce::Justification::centred, 3);
+                         getLocalBounds().reduced(50, 40), juce::Justification::centred, 3);
         return;
     }
+
+    g.fillAll(juce::Colours::black);
 
     if (frame.isValid())
         g.drawImage(frame, area, juce::RectanglePlacement::stretchToFit);
@@ -69,7 +71,7 @@ void Preview::paint(juce::Graphics& g)
 
     if (opacity <= 0.0f || dragging != Dragging::none)
     {
-        g.setColour(accent.withAlpha(0.8f));
+        g.setColour(ui::cyan);
         if (settings.titleOn && settings.title.trim().isNotEmpty())
             g.drawRect(Edit::titleBounds(area, settings), 1.0f);
         if (overlay.isValid())
@@ -149,16 +151,20 @@ EditorComponent::EditorComponent()
         }
     };
     addAndMakeVisible(timeLabel);
+    timeLabel.setFont(ui::font(13.0f, ui::Weight::semiBold));
     timeLabel.setJustificationType(juce::Justification::centredRight);
 
     addAndMakeVisible(openButton);
     openButton.onClick = [this] { chooseTake(); };
     addAndMakeVisible(fileLabel);
-    fileLabel.setColour(juce::Label::textColourId, juce::Colours::white.withAlpha(0.7f));
+    fileLabel.setFont(ui::font(13.0f));
+    fileLabel.setMinimumHorizontalScale(1.0f);
 
     for (auto* h : { &titleHeading, &pictureHeading, &whenHeading, &fadeHeading, &soundHeading })
     {
-        h->setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
+        h->setFont(ui::titleFont());
+        h->setColour(juce::Label::textColourId, ui::dim);
+        h->setBorderSize({});
         addAndMakeVisible(*h);
     }
 
@@ -167,6 +173,9 @@ EditorComponent::EditorComponent()
     addAndMakeVisible(titleOn);
     titleOn.onClick = [this, onChange] { settings.titleOn = titleOn.getToggleState(); onChange(); };
     addAndMakeVisible(titleText);
+    titleText.setFont(ui::font(13.0f));
+    titleText.setJustification(juce::Justification::centredLeft);
+    titleText.setIndents(8, 0);
     titleText.onTextChange = [this, onChange] { settings.title = titleText.getText(); onChange(); };
     addAndMakeVisible(titleSize);
     titleSize.setRange(3.0, 25.0, 0.5);
@@ -208,7 +217,8 @@ EditorComponent::EditorComponent()
     fadeOut.onValueChange = [this, onChange] { settings.fadeOutSeconds = fadeOut.getValue(); onChange(); };
 
     addAndMakeVisible(soundLabel);
-    soundLabel.setColour(juce::Label::textColourId, juce::Colours::white.withAlpha(0.7f));
+    soundLabel.setFont(ui::font(12.5f));
+    soundLabel.setBorderSize({});
     soundLabel.setMinimumHorizontalScale(0.6f);
     addAndMakeVisible(soundButton);
     soundButton.onClick = [this] { chooseAudio(); };
@@ -219,6 +229,9 @@ EditorComponent::EditorComponent()
         updateControls();
     };
     addAndMakeVisible(offsetLabel);
+    offsetLabel.setFont(ui::font(12.5f));
+    offsetLabel.setColour(juce::Label::textColourId, ui::dim);
+    offsetLabel.setBorderSize({});
     addAndMakeVisible(offset);
     offset.setRange(-3600.0, 3600.0, 0.001);
     offset.setNumDecimalPlacesToDisplay(3);
@@ -229,7 +242,7 @@ EditorComponent::EditorComponent()
     lossless.onClick = [this] { settings.losslessAudio = lossless.getToggleState(); };
 
     addAndMakeVisible(renderButton);
-    renderButton.setColour(juce::TextButton::buttonColourId, accent);
+    ui::makeWriteButton(renderButton);
     renderButton.onClick = [this]
     {
         if (busy.load())
@@ -242,7 +255,9 @@ EditorComponent::EditorComponent()
     addAndMakeVisible(progress);
     progress.setPercentageDisplay(true);
     addAndMakeVisible(status);
-    status.setJustificationType(juce::Justification::topLeft);
+    status.setFont(ui::font(12.5f));
+    status.setBorderSize({});
+    status.setJustificationType(juce::Justification::centredLeft);
     status.setMinimumHorizontalScale(1.0f);
 
     // The settings' defaults into the controls.
@@ -289,6 +304,8 @@ void EditorComponent::openTake(const juce::File& file)
     updateControls();
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
         window->setName("DawCam Editor - " + file.getFileName());
+    if (onTakeOpened != nullptr)
+        onTakeOpened(file);
 }
 
 void EditorComponent::frameArrived()
@@ -355,7 +372,7 @@ void EditorComponent::updateControls()
 void EditorComponent::setStatus(const juce::String& text, bool isError)
 {
     status.setText(text, juce::dontSendNotification);
-    status.setColour(juce::Label::textColourId, isError ? accent : juce::Colours::white.withAlpha(0.8f));
+    status.setColour(juce::Label::textColourId, isError ? ui::amber : ui::text);
 }
 
 void EditorComponent::chooseTake()
@@ -537,83 +554,122 @@ void EditorComponent::filesDropped(const juce::StringArray& files, int, int)
 
 void EditorComponent::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff17181c));
-    g.setColour(juce::Colour(0xff202127));
-    g.fillRect(panelArea);
+    g.fillAll(ui::background);
+    for (const auto& card : cards)
+        ui::drawCard(g, card.toFloat());
+    g.setColour(ui::dim);
+    g.setFont(ui::font(12.5f));
+    for (const auto& caption : { titleSizeCaption, pictureSizeCaption })
+        g.drawText("Size", caption, juce::Justification::centredLeft);
+    if (status.getText().isEmpty())
+        g.drawFittedText(take == juce::File() ? "Open a take to start" : "Drag the title or the picture to place it, then press Render",
+                         status.getBounds(), juce::Justification::centredLeft, 2, 1.0f);
 }
 
 void EditorComponent::resized()
 {
-    auto area = getLocalBounds();
-    panelArea = area.removeFromRight(panelWidth);
-    layoutPanel(panelArea.reduced(14, 10));
+    cards.clear();
+    auto area = getLocalBounds().reduced(12, 0).withTrimmedBottom(12);
+    layoutPanel(area.removeFromRight(panelWidth));
+    area.removeFromRight(12);
 
-    auto transport = area.removeFromBottom(44).reduced(10, 8);
+    auto top = area.removeFromTop(32);
+    openButton.setBounds(top.removeFromLeft(130));
+    fileLabel.setBounds(top.withTrimmedLeft(8));
+    area.removeFromTop(8);
+
+    // What the window is for: the render, its progress and its result.
+    auto action = area.removeFromBottom(76);
+    cards.push_back(action);
+    action = action.reduced(14, 0);
+    renderButton.setBounds(action.removeFromRight(132).withSizeKeepingCentre(132, 44));
+    action.removeFromRight(10);
+    showButton.setBounds(action.removeFromRight(118).withSizeKeepingCentre(118, 32));
+    action.removeFromRight(14);
+    action.reduce(0, 8);
+    progress.setBounds(action.removeFromBottom(18));
+    status.setBounds(action);
+
+    area.removeFromBottom(8);
+    auto transport = area.removeFromBottom(32);
+    area.removeFromBottom(8);
     playButton.setBounds(transport.removeFromLeft(80));
-    timeLabel.setBounds(transport.removeFromRight(110));
+    timeLabel.setBounds(transport.removeFromRight(100));
     position.setBounds(transport.reduced(8, 0));
-    preview.setBounds(area.reduced(10));
+    preview.setBounds(area);
 }
 
 void EditorComponent::layoutPanel(juce::Rectangle<int> area)
 {
-    auto row = [&](int h = rowHeight) { auto r = area.removeFromTop(h); area.removeFromTop(4); return r; };
-    auto gap = [&] { area.removeFromTop(8); };
+    // At the smallest window everything just fits. A taller one gives the rows more room.
+    constexpr int tightHeight = 530, roomyHeight = 640;
+    const auto roomy = juce::jlimit(0.0f, 1.0f, (float) (area.getHeight() - tightHeight) / (float) (roomyHeight - tightHeight));
+    const auto pad = 7 + juce::roundToInt(roomy * 5.0f), gap = 5 + juce::roundToInt(roomy * 3.0f);
+    const auto rowHeight = 26 + juce::roundToInt(roomy * 3.0f);
 
-    openButton.setBounds(row().removeFromLeft(150));
-    fileLabel.setBounds(row(20));
-    gap();
+    juce::Rectangle<int> card;
+    const auto begin = [&](int rows, int extra = 0)
+    {
+        const auto r = area.removeFromTop(2 * pad + 22 + rows * (gap + rowHeight) + extra);
+        area.removeFromTop(8);
+        cards.push_back(r);
+        card = r.reduced(14, pad);
+        return card.removeFromTop(22);
+    };
+    // A switch at the right end of a card's title.
+    const auto switchAt = [](juce::Rectangle<int>& r, juce::ToggleButton& b)
+    {
+        b.setBounds(r.removeFromRight(37 + juce::GlyphArrangement::getStringWidthInt(ui::font(12.5f), b.getButtonText())));
+        r.removeFromRight(14);
+    };
+    const auto row = [&] { card.removeFromTop(gap); return card.removeFromTop(rowHeight); };
+    const auto captioned = [&](juce::Rectangle<int>& caption, juce::Slider& slider)
+    {
+        auto r = row();
+        caption = r.removeFromLeft(40);
+        slider.setBounds(r);
+    };
 
-    titleHeading.setBounds(row(22));
-    titleOn.setBounds(row());
+    auto head = begin(2);
+    switchAt(head, titleOn);
+    titleHeading.setBounds(head);
     titleText.setBounds(row());
-    titleSize.setBounds(row());
-    gap();
+    captioned(titleSizeCaption, titleSize);
 
-    pictureHeading.setBounds(row(22));
+    pictureHeading.setBounds(begin(2));
     {
         auto r = row();
-        pictureButton.setBounds(r.removeFromLeft(170));
         pictureRemove.setBounds(r.removeFromRight(90));
+        pictureButton.setBounds(r.withTrimmedRight(8));
     }
-    pictureSize.setBounds(row());
-    gap();
+    captioned(pictureSizeCaption, pictureSize);
 
-    whenHeading.setBounds(row(22));
-    {
-        auto r = row();
-        atIntro.setBounds(r.removeFromLeft(r.getWidth() / 2));
-        atOutro.setBounds(r);
-    }
+    head = begin(1);
+    switchAt(head, atOutro);
+    switchAt(head, atIntro);
+    whenHeading.setBounds(head);
     overlaySeconds.setBounds(row());
-    gap();
 
-    fadeHeading.setBounds(row(22));
-    fadeIn.setBounds(row());
-    fadeOut.setBounds(row());
-    gap();
-
-    soundHeading.setBounds(row(22));
-    soundLabel.setBounds(row(20));
+    fadeHeading.setBounds(begin(1));
     {
         auto r = row();
-        soundButton.setBounds(r.removeFromLeft(170));
+        fadeIn.setBounds(r.removeFromLeft(r.getWidth() / 2 - 4));
+        fadeOut.setBounds(r.withTrimmedLeft(8));
+    }
+
+    head = begin(2, 20);
+    switchAt(head, lossless);
+    soundHeading.setBounds(head);
+    soundLabel.setBounds(card.removeFromTop(20));
+    {
+        auto r = row();
         soundReset.setBounds(r.removeFromRight(120));
+        soundButton.setBounds(r.withTrimmedRight(8));
     }
     {
         auto r = row();
-        offsetLabel.setBounds(r.removeFromLeft(100));
-        alignButton.setBounds(r.removeFromRight(80));
-        offset.setBounds(r.reduced(4, 0));
+        offsetLabel.setBounds(r.removeFromLeft(84));
+        alignButton.setBounds(r.removeFromRight(70));
+        offset.setBounds(r.withTrimmedRight(8));
     }
-    lossless.setBounds(row());
-    gap();
-
-    {
-        auto r = row(34);
-        renderButton.setBounds(r.removeFromLeft(150));
-        showButton.setBounds(r.removeFromRight(130));
-    }
-    progress.setBounds(row(20));
-    status.setBounds(area);
 }

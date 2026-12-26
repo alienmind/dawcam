@@ -1,10 +1,10 @@
 # TODO
 
-- Takes screen in DawCam Editor: list the takes of a folder (the set's DawCam folder by default)
-  with length, size and whether a WAV is kept, and basic operations on one: extract the audio
-  from the MP4 to a WAV (for takes saved without "Keep the lossless audio"; the result is the
-  decoded AAC, not the original), open, rename, show in Explorer, delete to the Recycle Bin.
-  Asked after a take whose WAV was deleted was needed (2026-12-20).
+- Look at the new interface in Live at 100 % and 150 % display scale, and at DawCam Editor's
+  window: hover, menus, tooltips, resizing, a real camera picture. On a Mac too.
+
+- Test the Takes tab of DawCam Editor by hand: list, lengths, Extract audio on a real take,
+  rename, Recycle Bin, a take open in the Edit tab while renamed (expected: refused).
 
 - Remember the last chosen camera globally (a `juce::PropertiesFile` in the user's app data),
   and use it when a set has none saved: a new set or a new instance opens the first camera,
@@ -32,7 +32,7 @@
   for me), run the macOS pkg on a Mac, run install.sh on a Linux host once a Linux build exists.
 - Sign the Windows installer (SmartScreen) and sign and notarize the macOS pkg (Gatekeeper).
 - Test background AutoRec in Live: window closed, folder chosen, AutoRec on Record; also with
-  no chosen folder (status pill error), closing the window mid-take, opening it mid-take.
+  no chosen folder (status line error), closing the window mid-take, opening it mid-take.
 - 4K capture: list each camera's formats (size, fps, subtype) in `DawCamTests --list-cameras`
   and record them in FACTS. Check which subtype the cameras give at 4K (MJPG costs CPU to
   decode). Measure CPU and `EngineMailbox::droppedFrames` at 1080p and 4K. Maybe a resolution

@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
 
-project(DawCam VERSION 0.7.0 LANGUAGES CXX)
+project(DawCam VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -69,11 +69,13 @@ set(DAWCAM_EDIT_SOURCES
     Source/Edit/AudioAlign.cpp
     Source/Edit/MediaIO.cpp
     Source/Edit/EditRender.cpp
+    Source/Edit/TakeLibrary.cpp
 )
 
 target_sources(DawCam PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
+    Source/Theme.cpp
     ${DAWCAM_CORE_SOURCES}
 )
 
@@ -85,8 +87,15 @@ target_compile_definitions(DawCam PUBLIC
     DAWCAM_VERSION="${PROJECT_VERSION}"
 )
 
-# The About panel's logo: a 640 px copy of doc/logo.jpg, small enough to embed.
-juce_add_binary_data(DawCamData SOURCES resources/about_logo.jpg)
+# The About panel's logo (a 640 px copy of doc/logo.jpg, small enough to embed), the icon and the
+# fonts of the interface. Used by the plugin and DawCam Editor through Source/Theme.cpp.
+juce_add_binary_data(DawCamData SOURCES
+    resources/about_logo.jpg
+    resources/dawcam_icon.svg
+    resources/fonts/Inter-Regular.ttf
+    resources/fonts/Inter-SemiBold.ttf
+    resources/fonts/Inter-Bold.ttf
+)
 
 target_link_libraries(DawCam
     PRIVATE
@@ -116,7 +125,9 @@ if(WIN32)
         Editor/Main.cpp
         Editor/EditorComponent.cpp
         Editor/FramePlayer.cpp
+        Editor/TakesComponent.cpp
         Source/Muxer.cpp
+        Source/Theme.cpp
         ${DAWCAM_EDIT_SOURCES}
     )
     target_include_directories(DawCamEditor PRIVATE Source)
@@ -130,6 +141,7 @@ if(WIN32)
     )
     target_link_libraries(DawCamEditor
         PRIVATE
+            DawCamData
             juce::juce_gui_basics
             juce::juce_audio_formats
             juce::juce_dsp
@@ -180,5 +192,45 @@ if(DAWCAM_BUILD_TESTS)
     )
     if(WIN32)
         target_link_libraries(DawCamTests PRIVATE mfplat mf mfreadwrite mfuuid ole32 d3d11)
+    endif()
+
+    # Draws the windows to PNG files, with fakes for the camera and the session log, so no
+    # device is opened. Windows only, like DawCam Editor.
+    if(WIN32)
+        juce_add_console_app(DawCamSnapshot PRODUCT_NAME "DawCamSnapshot")
+        target_sources(DawCamSnapshot PRIVATE
+            tests/DawCamSnapshot.cpp
+            tests/SnapshotFakes.cpp   # in place of VideoCapture.cpp and SessionLog.cpp
+            Editor/EditorComponent.cpp
+            Editor/FramePlayer.cpp
+            Editor/TakesComponent.cpp
+            Source/PluginProcessor.cpp
+            Source/PluginEditor.cpp
+            Source/Theme.cpp
+            Source/AudioCapture.cpp
+            Source/Recorder.cpp
+            Source/TakeFiles.cpp
+            Source/Muxer.cpp
+            ${DAWCAM_EDIT_SOURCES}
+        )
+        target_include_directories(DawCamSnapshot PRIVATE Source)
+        target_compile_definitions(DawCamSnapshot PRIVATE
+            JUCE_WEB_BROWSER=0
+            JUCE_USE_CURL=0
+            JUCE_MODAL_LOOPS_PERMITTED=1
+            JucePlugin_Name="DawCam"
+            DAWCAM_VERSION="${PROJECT_VERSION}"
+        )
+        target_link_libraries(DawCamSnapshot
+            PRIVATE
+                DawCamData
+                juce::juce_audio_utils
+                juce::juce_audio_formats
+                juce::juce_dsp
+                mfplat mf mfreadwrite mfuuid ole32 propsys
+            PUBLIC
+                juce::juce_recommended_config_flags
+                juce::juce_recommended_warning_flags
+        )
     endif()
 endif()
