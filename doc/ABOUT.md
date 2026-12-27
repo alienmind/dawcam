@@ -15,7 +15,7 @@ each take is saved as one MP4 with video and audio, already in sync.
 
 Testing is limited to Windows for now.
 
-<iframe src="https://www.youtube-nocookie.com/embed/mL51IAOV9a4" title="DAWCam video" style="width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px;" allow="encrypted-media; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" loading="lazy" allowfullscreen></iframe>
+<iframe src="https://www.youtube-nocookie.com/embed/PYXN-_b4YAY" title="DAWCam 0.8.0 in one minute" style="width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px;" allow="encrypted-media; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" loading="lazy" allowfullscreen></iframe>
 
 ## What it does
 

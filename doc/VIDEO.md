@@ -31,6 +31,8 @@ to pick `performanceStart` in `script.json`.
 
 ## The video of 0.8.0
 
+Published 2026-12-27: https://youtu.be/PYXN-_b4YAY, uploaded by hand from the full-quality render.
+
 The published ad, made again with the windows of 0.8.0, then the Takes tab and DAWCam Editor. It says
 what DAWCam is and what it does, names no DAW, and starts from no problem (the maintainer, 2026-12-26).
 The lines are in `video/script-0.8.0.json`, the composition is `Promo8` (`src/Promo8.tsx`), and its
