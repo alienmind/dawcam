@@ -1,16 +1,17 @@
 # Builds Windows (installer, VST3, Standalone, experimental AAX) and macOS (pkg installer,
 # VST3, AU, Standalone, experimental AAX) and attaches them to one GitHub release. Runs on a
-# pushed tag v*. A push to main, or a run by hand, only uploads workflow artifacts.
+# pushed tag v*. A push to main, a pull request, or a run by hand only uploads workflow artifacts.
 name: Release
 
 on:
   push:
     tags: ["v*"]
     branches: ["main"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -141,6 +142,8 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [windows, macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:

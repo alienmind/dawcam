@@ -125,7 +125,7 @@ On macOS (Xcode, CMake 3.22 or later) configure with `cmake -B build -G Xcode` a
 `v*` builds a GitHub release.
 
 How it works: [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md). Measurements:
-[doc/FACTS.md](doc/FACTS.md).
+[doc/FACTS.md](doc/FACTS.md). To report a bug or change the code: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

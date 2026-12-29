@@ -265,8 +265,8 @@ after a swap at another sample rate).
 
 ## Release
 
-`.github/workflows/release.yml` runs on a pushed tag `v*`, or by hand (then it only uploads
-the zips as workflow artifacts). The `windows` job builds the VST3, the experimental AAX
+`.github/workflows/release.yml` runs on a pushed tag `v*`, and on pushes to `main`, pull requests
+or by hand (then it only uploads the zips as workflow artifacts). The `windows` job builds the VST3, the experimental AAX
 (unsigned) and the tests on `windows-latest`. The `macos` job builds universal (arm64 and
 x86_64) VST3, AU, Standalone, experimental AAX and the tests on `macos-latest` with the Xcode
 generator, ad-hoc signs the bundles and zips them with `ditto` so bundles survive. Both run

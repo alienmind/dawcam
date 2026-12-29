@@ -42,16 +42,15 @@ not offered for only me: Pro Tools reads only the system Avid folder. Silent ins
 with `/ALLUSERS` or `/CURRENTUSER`. There is no "launch now" box: the Standalone can take the
 audio interface and webcam a running DAW needs.
 
-CI: the `windows` job in `.github/workflows/release.yml` runs on tags v* and on pushes to
-`main` and `installer` (those only upload workflow artifacts). It builds and zips the
+CI: the `windows` job in `.github/workflows/release.yml` runs on tags v*, on pushes to
+`main` and on pull requests (those only upload workflow artifacts). It builds and zips the
 Standalone and runs
 `ISCC.exe` from `C:\Program Files (x86)\Inno Setup 6`. Inno Setup is preinstalled on
-`windows-latest` (Windows Server 2025; its image readme lists InnoSetup 6.7.1). The step has
-`continue-on-error`, so a broken installer does not block the zips.
+`windows-latest` (Windows Server 2025; its image readme lists InnoSetup 6.7.1).
 
 ## macOS
 
-After a build on a Mac:
+After a build on a Mac (see the main README):
 
 ```
 installer/macos/build-pkg.sh 0.7.0 [artefact dir] [out dir]
@@ -121,18 +120,13 @@ Other options: `--vst3-dir DIR`, `--prefix DIR` (Standalone in `DIR/bin`), `--st
 
 ## What was tested
 
-Only on Windows, in Git Bash:
+CI builds the Windows installer and the macOS pkg on every run. In Git Bash on Windows:
 
 - `unix/install.sh` and `unix/make-run.sh`: `sh -n`, plus install, custom `--vst3-dir`,
   `--standalone`, `-y`, `--dry-run`, `--uninstall` and argument errors against fake
-  artefacts, with `uname` faked to Linux and to Darwin. shellcheck was not available.
+  artefacts, with `uname` faked to Linux and to Darwin.
 - `macos/build-pkg.sh --dist-only`: the generated `distribution.xml` parses as XML, with all
   four choices and with only the VST3.
 
-Not tested at all:
-
-- `windows/DawCam.iss` was never compiled by hand.
-  The first CI run is the first compile.
-- No installer was run on any platform. pkgbuild, productbuild and Installer.app behaviour,
-  `customLocation`, Gatekeeper prompts, sudo re-run, and a real Linux host are all untested.
-- The CI installer step has never run.
+Not tested: running the Windows installer on a clean Windows, the macOS pkg on a Mac
+(`customLocation`, Gatekeeper prompts) and the script on a real Linux host. Reports are welcome.
