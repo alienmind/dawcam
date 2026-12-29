@@ -22,6 +22,7 @@
 #include "Edit/TakeLibrary.h"
 
 #include <thread>
+#include <vector>
 
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
@@ -175,20 +176,36 @@ namespace
 
         recorder.setEditorOpen(true);
 
+        // Each kept take's length in seconds, bounded by the audio the fake host pushed. A busy CI
+        // runner oversleeps, so the nominal hold times say nothing about the right length.
+        struct Bounds { double least, most; };
+        std::vector<Bounds> bounds;
+
         {
             FakeHost host(capture, recorder);
+
+            const auto now = [&host] { return (double) host.index.load() / rate; };
+            // asked: from the start to the stop request. The take cannot hold more than was pushed
+            // until it was saved. 0.25 s covers a late poll of the control thread.
+            const auto addBounds = [&](double start, double stop, double hold)
+            {
+                bounds.push_back({ stop - start + hold - 0.25, now() - start + 0.02 });
+            };
 
             host.playing = true;            // playing without record: no take
             hold(500);
             check(! recorder.getStatus().recording, "Follow Record ignores plain Play");
 
+            auto start = now();
             host.recording = true;          // take 1, 2 s, plus the AutoRec stop hold
             hold(2000);
             check(recorder.getStatus().recording && recorder.getStatus().automatic, "host Record starts an AutoRec take");
+            auto stop = now();
             host.recording = false;
             host.playing = false;
             hold(500);
             waitIdle(recorder);
+            addBounds(start, stop, Recorder::autoRecStopHoldSeconds);
             check(recorder.getStatus().message.startsWith("Saved dawcam_"), "take 1 saved: " + recorder.getStatus().message);
 
             host.playing = true;            // blip, 0.3 s
@@ -200,6 +217,7 @@ namespace
             waitIdle(recorder);
             check(recorder.getStatus().message.startsWith("Dropped a"), "0.3 s blip dropped: " + recorder.getStatus().message);
 
+            start = now();
             host.playing = true;            // 1.5 s, a 30 ms stop, 1.5 s: the hold keeps it one take
             host.recording = true;
             hold(1500);
@@ -207,35 +225,42 @@ namespace
             hold(30);
             host.recording = true;
             hold(1500);
+            stop = now();
             host.recording = false;
             host.playing = false;
             hold(300);
             waitIdle(recorder);
+            addBounds(start, stop, Recorder::autoRecStopHoldSeconds);
 
             recorder.setAutoRec(false);     // manual take without any transport, 1.2 s
             host.hasPlayHead = false;
+            start = now();
             recorder.setManual(true);
             hold(1200);
+            stop = now();
             recorder.setManual(false);
             hold(200);
             waitIdle(recorder);
+            addBounds(start, stop, 0.0);
         }
 
         const auto wavs = files(folder, "*.wav");
         const auto logs = files(folder, "*.log");
-        // AutoRec takes run on for the stop hold after the transport stops.
-        const auto h = Recorder::autoRecStopHoldSeconds;
         check(wavs.size() == 3, "3 WAV files kept (2.0 + hold, 3.03 + hold, 1.2 s), found " + juce::String(wavs.size()));
         check(logs.size() == wavs.size(), "one .log per WAV");
 
-        const double expected[] = { 2.0 + h, 3.03 + h, 1.2 };
         for (int i = 0; i < wavs.size(); ++i)
         {
             juce::String detail;
             const auto seconds = checkRampWav(wavs[i], detail);
-            const auto target = i < 3 ? expected[i] : 0.0;
-            check(seconds > 0.0 && std::abs(seconds - target) < 0.15,
-                  wavs[i].getFileName() + ": " + detail + ", " + juce::String(seconds, 3) + " s, continuous ramp");
+            check(seconds > 0.0, wavs[i].getFileName() + ": " + detail + ", continuous ramp");
+            if (seconds > 0.0 && i < (int) bounds.size())
+            {
+                const auto b = bounds[(size_t) i];
+                check(seconds >= b.least && seconds <= b.most,
+                      wavs[i].getFileName() + ": " + juce::String(seconds, 3) + " s long, expected "
+                          + juce::String(b.least, 3) + " to " + juce::String(b.most, 3) + " s");
+            }
         }
 
         if (logs.size() > 0)
