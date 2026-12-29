@@ -137,6 +137,14 @@ namespace
         return (double) reader->lengthInSamples / reader->sampleRate;
     }
 
+    /** The control thread can need most of a second to create a file on a busy CI runner. Without
+        this wait the test runs ahead of it, and the hold joins two takes into one. */
+    void waitRecording(Recorder& recorder)
+    {
+        for (int i = 0; i < 500 && ! recorder.getStatus().recording; ++i)
+            hold(10);
+    }
+
     void waitIdle(Recorder& recorder)
     {
         for (int i = 0; i < 500; ++i)
@@ -185,11 +193,11 @@ namespace
             FakeHost host(capture, recorder);
 
             const auto now = [&host] { return (double) host.index.load() / rate; };
-            // asked: from the start to the stop request. The take cannot hold more than was pushed
-            // until it was saved. 0.25 s covers a late poll of the control thread.
-            const auto addBounds = [&](double start, double stop, double hold)
+            // At least from when it was seen recording to the stop request, with 0.25 s for a late
+            // poll. At most what was pushed from the request to start until it was saved.
+            const auto addBounds = [&](double asked, double seen, double stop, double hold)
             {
-                bounds.push_back({ stop - start + hold - 0.25, now() - start + 0.02 });
+                bounds.push_back({ stop - seen + hold - 0.25, now() - asked + 0.02 });
             };
 
             host.playing = true;            // playing without record: no take
@@ -198,6 +206,8 @@ namespace
 
             auto start = now();
             host.recording = true;          // take 1, 2 s, plus the AutoRec stop hold
+            waitRecording(recorder);
+            auto seen = now();
             hold(2000);
             check(recorder.getStatus().recording && recorder.getStatus().automatic, "host Record starts an AutoRec take");
             auto stop = now();
@@ -205,21 +215,24 @@ namespace
             host.playing = false;
             hold(500);
             waitIdle(recorder);
-            addBounds(start, stop, Recorder::autoRecStopHoldSeconds);
+            addBounds(start, seen, stop, Recorder::autoRecStopHoldSeconds);
             check(recorder.getStatus().message.startsWith("Saved dawcam_"), "take 1 saved: " + recorder.getStatus().message);
 
-            host.playing = true;            // blip, 0.3 s
+            host.playing = true;            // blip, well under the 1 s limit
             host.recording = true;
-            hold(300);
+            waitRecording(recorder);
+            hold(100);
             host.playing = false;
             host.recording = false;
             hold(300);
             waitIdle(recorder);
-            check(recorder.getStatus().message.startsWith("Dropped a"), "0.3 s blip dropped: " + recorder.getStatus().message);
+            check(recorder.getStatus().message.startsWith("Dropped a"), "blip dropped: " + recorder.getStatus().message);
 
             start = now();
             host.playing = true;            // 1.5 s, a 30 ms stop, 1.5 s: the hold keeps it one take
             host.recording = true;
+            waitRecording(recorder);
+            seen = now();
             hold(1500);
             host.recording = false;
             hold(30);
@@ -230,18 +243,20 @@ namespace
             host.playing = false;
             hold(300);
             waitIdle(recorder);
-            addBounds(start, stop, Recorder::autoRecStopHoldSeconds);
+            addBounds(start, seen, stop, Recorder::autoRecStopHoldSeconds);
 
             recorder.setAutoRec(false);     // manual take without any transport, 1.2 s
             host.hasPlayHead = false;
             start = now();
             recorder.setManual(true);
+            waitRecording(recorder);
+            seen = now();
             hold(1200);
             stop = now();
             recorder.setManual(false);
             hold(200);
             waitIdle(recorder);
-            addBounds(start, stop, 0.0);
+            addBounds(start, seen, stop, 0.0);
         }
 
         const auto wavs = files(folder, "*.wav");
