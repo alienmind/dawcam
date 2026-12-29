@@ -154,6 +154,9 @@ jobs:
           cat > notes.md <<EOF
           DAWCam $GITHUB_REF_NAME for Windows (x64) and macOS (universal: Apple Silicon and Intel).
 
+          **Fixed since v0.8.0**
+          - DAWCam Editor, Takes tab: after "Extract audio" the status says where the WAV was saved, and "Show in folder" shows the WAV. Before, it went back to the number of takes and showed the MP4.
+
           **Windows**
           - **Installer**: run \`DawCam-$GITHUB_REF_NAME-windows-setup.exe\`. All users or only for me. It is not code signed, so SmartScreen warns first (More info, Run anyway).
           - **VST3**: or unzip and copy \`DawCam.vst3\` into \`C:\Program Files\Common Files\VST3\`.
